@@ -1,6 +1,7 @@
 package ru.net.messenger.service;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -18,17 +19,19 @@ import java.util.List;
 public class UserService {
 
     private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
 
-    // Constructor Injection: Spring сам передаёт прокси-реализацию UserRepository
-    public UserService(UserRepository userRepository) {
+    // Constructor Injection: Spring сам передаёт прокси-реализацию UserRepository и бин PasswordEncoder
+    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
         this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
     }
 
     @Transactional(readOnly = true)
     public List<UserDto> findAll() {
         return userRepository.findAll()
                 .stream()
-                .map(user -> UserDto.from(user))
+                .map(UserDto::from)
                 .toList();
     }
 
@@ -38,9 +41,8 @@ public class UserService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Username or email already exists");
         }
 
-        // На следующем шаге (Spring Security) заменим это на BCryptPasswordEncoder
-        String placeholderHash = "TEMP_HASH_" + request.password().hashCode();
-        User saved = userRepository.save(new User(request.username(), request.email(), placeholderHash));
+        String hash = passwordEncoder.encode(request.password());
+        User saved = userRepository.save(new User(request.username(), request.email(), hash));
         return UserDto.from(saved);
     }
 }

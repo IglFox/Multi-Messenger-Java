@@ -23,3 +23,9 @@ spring:
 
   flyway:
     enabled: true
+
+app:
+  jwt:
+    # В проде передаётся через переменную окружения JWT_SECRET (Base64 от >= 32 байт)
+    secret: ${JWT_SECRET:bXVsdGktbWVzc2VuZ2VyLWRldi1qd3Qtc2VjcmV0LWtleS0yNTYtYml0cyE=}
+    expiration-ms: 86400000 # 24 часа
