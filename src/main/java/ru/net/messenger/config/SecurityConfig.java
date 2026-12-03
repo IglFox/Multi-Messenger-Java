@@ -18,14 +18,16 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @Configuration
 public class SecurityConfig {
 
-    private final JwtAuthFilter jwtAuthFilter;
+    private final JwtService jwtService;
 
-    public SecurityConfig(JwtAuthFilter jwtAuthFilter) {
-        this.jwtAuthFilter = jwtAuthFilter;
+    public SecurityConfig(JwtService jwtService) {
+        this.jwtService = jwtService;
     }
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        var jwtAuthFilter = new JwtAuthFilter(jwtService);
+
         return http
                 // Для stateless JWT-API cookie-сессии не используются, CSRF-защита не нужна
                 // TODO Само слово STATELESS не устраняет CSRF. В твоей схеме отключение обосновано,
