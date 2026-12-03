@@ -1,0 +1,22 @@
+# Схема базы данных (PostgreSQL 16 + Flyway)
+
+Схема состоит из **6 таблиц** (требование ТЗ — не менее 5) и управляется миграциями Flyway:
+- [V1__init.sql](../src/main/resources/db/migration/V1__init.sql) — таблица `users`.
+- [V2__messenger_schema.sql](../src/main/resources/db/migration/V2__messenger_schema.sql) — таблицы `connected_accounts`, `chats`, `chat_members`, `messages`, `attachments` и индексы.
+
+## Таблицы и связи
+
+1. **`users`** — пользователи агрегатора (`id`, `username` UNIQUE, `email` UNIQUE, `password_hash` BCrypt, `created_at`).
+2. **`connected_accounts`** (`user_id` → `users.id`, `ON DELETE CASCADE`) — подключённые внешние аккаунты:
+   - `provider`: `TELEGRAM` | `MATTERMOST` | `EMAIL`
+   - `account_identifier`: телефон/`@username`, URL сервера или email
+   - `encrypted_credentials`: зашифрованные AES-256-GCM токены/пароли приложений
+   - `session_path`: путь к локальной сессии TDLib
+   - `status`: `PENDING`, `WAIT_CODE`, `WAIT_PASSWORD`, `ACTIVE`, `ERROR`, `DISCONNECTED`
+   - Уникальный ключ: `(user_id, provider, account_identifier)`.
+3. **`chats`** (`connected_account_id` → `connected_accounts.id`, `ON DELETE CASCADE`) — единые чаты, каналы и почтовые треды:
+   - `external_chat_id`, `type` (`PRIVATE` | `GROUP` | `EMAIL_THREAD`), `title`, `last_message_at`.
+   - Уникальный ключ: `(connected_account_id, external_chat_id)`.
+4. **`chat_members`** (`chat_id` → `chats.id`, `ON DELETE CASCADE`) — участники и собеседники (`external_user_id`, `display_name`, `contact_handle`).
+5. **`messages`** (`chat_id` → `chats.id`, `sender_member_id` → `chat_members.id`) — сообщения и письма (`external_message_id`, `subject`, `body`, `direction`: `INCOMING`/`OUTGOING`, `sent_at`).
+6. **`attachments`** (`message_id` → `messages.id`, `ON DELETE CASCADE`) — метаданные вложений (`file_name`, `mime_type`, `file_size`, `storage_path`).

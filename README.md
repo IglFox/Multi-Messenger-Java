@@ -4,15 +4,16 @@
 
 ## О проекте
 
-**Мультимессенджер-агрегатор** — веб-приложение, объединяющее личные чаты **Telegram** и личные почтовые ящики **Email** в едином интерфейсе.
+**Мультимессенджер-агрегатор** — веб-приложение, объединяющее личные чаты **Telegram**, рабочие чаты **Mattermost** и личные почтовые ящики **Email** в едином интерфейсе.
 
 **Возможности:**
 
-- единый список чатов и почтовых тредов изо всех подключённых аккаунтов;
+- единый список чатов, каналов и почтовых тредов изо всех подключённых аккаунтов;
 - подключение нескольких личных аккаунтов **Telegram** через TDLib (вход по номеру телефона, коду подтверждения и облачному паролю 2FA);
+- подключение корпоративных/личных серверов **Mattermost** через REST API v4 + WebSocket (по URL сервера и Personal Access Token);
 - подключение нескольких личных почтовых ящиков **Email** по IMAP/SMTP (Gmail, Яндекс, Mail.ru и др., группировка писем в диалоги);
 - отправка и получение сообщений и писем без перехода в родные клиенты;
-- пересылка сообщений между каналами (Telegram ↔ Email и между разными аккаунтами);
+- пересылка сообщений между каналами (Telegram ↔ Mattermost ↔ Email и между разными аккаунтами);
 - единый поиск по всем чатам, письмам и контактам;
 - доставка новых сообщений, писем и статусов авторизации в реальном времени через WebSocket (STOMP);
 - работа с вложениями (текст, файлы).
@@ -26,7 +27,7 @@
 | Слой | Технологии |
 |---|---|
 | **Backend** | Java 21 LTS (Virtual Threads), Spring Boot 3.4+, Spring MVC, Spring Security (JWT + AES-256-GCM), Spring Data JPA (Hibernate), WebSocket (STOMP), SpringDoc OpenAPI |
-| **Интеграции** | `tdlight-java` (официальный TDLib для личных аккаунтов Telegram), `spring-boot-starter-mail` + Eclipse Angus Mail (`jakarta.mail` для IMAP/SMTP) |
+| **Интеграции** | `tdlight-java` (официальный TDLib для личных аккаунтов Telegram), `Mattermost REST API v4 + WebSocket` (через `java.net.http.HttpClient` / WebSocket), `spring-boot-starter-mail` + Eclipse Angus Mail (`jakarta.mail` для IMAP/SMTP) |
 | **База данных** | PostgreSQL 16 (Docker Compose), Flyway |
 | **Frontend** | React, Vite, JavaScript (JSX), Tailwind CSS v4, `@stomp/stompjs`, `lucide-react` |
 | **Сборка и VSC** | Maven (`mvnw`), Git |
@@ -42,10 +43,11 @@
 └─────────────────────────┘                    └───────┬──────────┬───────┘
                                                        │          │
                                     ConnectorRegistry  │          │ JPA / Flyway
-                              ┌────────────────────────▼──┐   ┌───▼────────────┐
-                              │  Telegram (tdlight-java)  │   │  PostgreSQL 16 │
-                              │  Email (IMAP / SMTP)      │   └────────────────┘
-                              └───────────────────────────┘
+                              ┌─────────────────────────────▼──┐   ┌───▼────────────┐
+                              │  Telegram (tdlight-java)     │   │  PostgreSQL 16 │
+                              │  Mattermost (REST v4 + WS)   │   └────────────────┘
+                              │  Email (IMAP / SMTP)         │
+                              └──────────────────────────────┘
 ```
 
 **Разделение транспортов:**
@@ -54,7 +56,7 @@
 |---|---|
 | Регистрация, вход (JWT), CRUD аккаунтов | REST |
 | Подключение Telegram (отправка телефона, кода, 2FA) | REST + WS (события состояния) |
-| Подключение почты (IMAP/SMTP + проверка) | REST |
+| Подключение Mattermost (URL сервера + токен) и почты (IMAP/SMTP) | REST |
 | Единый список чатов и история сообщений | REST |
 | Отправка и пересылка сообщений / писем | REST (команда) + WS (подтверждение/обновление) |
 | Загрузка и скачивание вложений | REST (`multipart/form-data` / binary) |
@@ -67,26 +69,27 @@
 
 ```text
 Multi-Messenger-Java/
-├── pom.xml                        # Maven-конфигурация (Java 21, Spring Boot, TDLight, Mail, JPA)
+├── pom.xml                        # Maven-конфигурация (Java 21, Spring Boot, Security/JWT, JPA, Flyway)
 ├── docker-compose.yml             # PostgreSQL 16 для локального запуска
 ├── src/main/
 │   ├── java/ru/net/messenger/
-│   │   ├── config/                # Security, JWT, WebSocket (STOMP), Crypto (AES-GCM)
-│   │   ├── connector/             # MessengerConnector, ConnectorRegistry, Telegram/Email коннекторы
+│   │   ├── config/                # Security, JWT (JwtService, JwtAuthFilter, SecurityConfig)
 │   │   ├── domain/                # JPA-сущности (6 таблиц)
 │   │   ├── repo/                  # Spring Data JPA репозитории
-│   │   ├── dto/                   # DTO для REST и STOMP с валидацией
-│   │   ├── service/               # Бизнес-логика (чаты, сообщения, поиск, пересылка, файлы)
-│   │   ├── web/                   # REST-контроллеры
-│   │   └── web/ws/                # STOMP-контроллеры и брокер уведомлений
+│   │   ├── dto/                   # DTO для REST с валидацией
+│   │   ├── service/               # Бизнес-логика (UserService, AuthService)
+│   │   ├── web/                   # REST-контроллеры (HealthController, AuthController, UserController)
+│   │   ├── connector/             # (в разработке) MessengerConnector, Telegram/Mattermost/Email
+│   │   └── web/ws/                # (в разработке) STOMP-контроллеры
 │   └── resources/
-│       ├── application.yml        # Конфигурация Spring, БД, почты и TDLib
-│       └── db/migration/          # Миграции Flyway (V1__init.sql)
-├── frontend/
-│   ├── package.json
-│   ├── vite.config.js             # Dev-прокси для /api и /ws
-│   └── src/                       # React-компоненты (Auth, ChatList, ChatWindow, AccountsModal)
-├── docs/                          # Диаграммы (Use Case, BPMN 2.0, ER) и отчёт по ГОСТ
+│       ├── application.yml        # Конфигурация Spring, PostgreSQL, Flyway, JWT
+│       └── db/migration/          # Миграции Flyway (V1__init.sql, V2__messenger_schema.sql)
+├── frontend/                      # (в разработке) React + Vite + Tailwind CSS
+├── docs/                          # Документация проекта и материалы для отчёта по ГОСТ
+│   ├── README.md                  # Оглавление документации
+│   ├── architecture.md            # Архитектура и работа Spring/ORM поверх Java Core
+│   ├── database.md                # Описание 6 таблиц БД и связей
+│   └── use-cases.md               # Участники и 12 бизнес-процессов (UC-1…UC-12)
 ├── курсовая.PDF                   # ТЗ курсового проекта
 └── README.md
 ```
@@ -114,7 +117,8 @@ export APP_ENCRYPTION_KEY=your_32byte_aes_key
 ./mvnw spring-boot:run
 ```
 
-Backend стартует на `http://localhost:8080`. Миграции Flyway применяются автоматически, Swagger UI доступен по адресу `http://localhost:8080/swagger-ui.html`.
+Backend стартует на `http://localhost:8080`. Миграции Flyway (`V1__init.sql`, `V2__messenger_schema.sql`) применяются автоматически.
+*(Swagger UI и коннекторы Telegram/Mattermost/Email подключаются на следующих этапах; сейчас доступны `/api/health`, `/api/auth/register`, `/api/auth/login`, `/api/auth/me`, `/api/users`.)*
 
 ### 3. Запустить frontend
 
@@ -139,7 +143,7 @@ npm run dev
 | `POST` | `/api/auth/register` | `{username, email, password}` | `201 {userId, username}` |
 | `POST` | `/api/auth/login` | `{login, password}` | `200 {accessToken, userId, username}` |
 
-### Подключённые аккаунты (Telegram и Email)
+### Подключённые аккаунты (Telegram, Mattermost и Email)
 
 | Метод | Путь | Тело запроса | Ответ |
 |---|---|---|---|
@@ -147,6 +151,7 @@ npm run dev
 | `POST` | `/api/accounts/telegram/start` | `{phone}` | `201 {accountId, authState}` |
 | `POST` | `/api/accounts/telegram/{id}/code` | `{code}` | `200 {accountId, authState}` |
 | `POST` | `/api/accounts/telegram/{id}/password` | `{password}` | `200 {accountId, authState}` |
+| `POST` | `/api/accounts/mattermost` | `{serverUrl, accessToken}` | `201 AccountDto` |
 | `POST` | `/api/accounts/email` | `{email, imapHost, imapPort, smtpHost, smtpPort, appPassword}` | `201 AccountDto` |
 | `DELETE` | `/api/accounts/{id}` | — | `204` |
 
@@ -184,7 +189,7 @@ npm run dev
 | `404` | Аккаунт, чат, сообщение или файл не найден |
 | `409` | Конфликт (`username`, `email` или внешний аккаунт уже подключён) |
 | `413` | Размер вложения превышает лимит |
-| `502` | Ошибка взаимодействия с внешним провайдером (Telegram TDLib / IMAP / SMTP) |
+| `502` | Ошибка взаимодействия с внешним провайдером (Telegram TDLib / Mattermost / IMAP / SMTP) |
 
 ---
 
@@ -206,7 +211,7 @@ Endpoint: `/ws`. Авторизация — заголовок `Authorization: B
 | Таблица | Назначение | Основные поля и связи |
 |---|---|---|
 | `users` | Пользователи системы | `id`, `username`, `email`, `password_hash`, `created_at` |
-| `connected_accounts` | Подключённые внешние аккаунты | `id`, `user_id` → `users`, `provider` (`TELEGRAM`/`EMAIL`), `account_identifier`, `encrypted_credentials`, `session_path`, `status`, `created_at` |
+| `connected_accounts` | Подключённые внешние аккаунты | `id`, `user_id` → `users`, `provider` (`TELEGRAM`/`MATTERMOST`/`EMAIL`), `account_identifier`, `encrypted_credentials`, `session_path`, `status`, `created_at` |
 | `chats` | Чаты и почтовые треды | `id`, `connected_account_id` → `connected_accounts`, `external_chat_id`, `type` (`PRIVATE`/`GROUP`/`EMAIL_THREAD`), `title`, `last_message_at` |
 | `chat_members` | Участники чатов / собеседники | `id`, `chat_id` → `chats`, `external_user_id`, `display_name`, `contact_handle` (username / email) |
 | `messages` | Сообщения и письма | `id`, `chat_id` → `chats`, `sender_member_id` → `chat_members`, `external_message_id`, `subject`, `body`, `direction` (`INCOMING`/`OUTGOING`), `sent_at` |
@@ -216,19 +221,20 @@ Endpoint: `/ws`. Авторизация — заголовок `Authorization: B
 
 ## Бизнес-процессы (Use Cases)
 
-В системе автоматизированы следующие 11 бизнес-процессов (требуется не менее 7):
+В системе автоматизированы следующие 12 бизнес-процессов (требуется не менее 7):
 
 1. **UC-1:** Регистрация нового пользователя в агрегаторе.
 2. **UC-2:** Аутентификация пользователя и получение JWT-токена.
 3. **UC-3:** Подключение личного аккаунта Telegram (телефон → код → 2FA).
-4. **UC-4:** Подключение почтового ящика (проверка IMAP/SMTP и шифрование пароля приложения).
-5. **UC-5:** Отключение и удаление внешнего аккаунта с очисткой сессии.
-6. **UC-6:** Синхронизация и формирование единого списка чатов и почтовых тредов.
-7. **UC-7:** Загрузка истории переписки и вложений выбранного чата/треда.
-8. **UC-8:** Приём входящих сообщений (Telegram TDLib) и писем (IMAP) в реальном времени через WebSocket.
-9. **UC-9:** Отправка сообщения или письма (включая вложения) через соответствующий коннектор.
-10. **UC-10:** Пересылка сообщения между подключёнными каналами (Telegram ↔ Email).
-11. **UC-11:** Сквозной поиск по сообщениям и письмам во всех подключённых аккаунтах.
+4. **UC-4:** Подключение сервера Mattermost (проверка URL и токена + подписка на WebSocket).
+5. **UC-5:** Подключение почтового ящика (проверка IMAP/SMTP и шифрование пароля приложения).
+6. **UC-6:** Отключение и удаление внешнего аккаунта с очисткой сессии.
+7. **UC-7:** Синхронизация и формирование единого списка чатов, каналов и почтовых тредов.
+8. **UC-8:** Загрузка истории переписки и вложений выбранного чата/треда.
+9. **UC-9:** Приём входящих сообщений (Telegram TDLib, Mattermost WS) и писем (IMAP) в реальном времени через WebSocket.
+10. **UC-10:** Отправка сообщения или письма (включая вложения) через соответствующий коннектор.
+11. **UC-11:** Пересылка сообщения между подключёнными каналами (Telegram ↔ Mattermost ↔ Email).
+12. **UC-12:** Сквозной поиск по сообщениям и письмам во всех подключённых аккаунтах.
 
 ---
 
@@ -237,8 +243,8 @@ Endpoint: `/ws`. Авторизация — заголовок `Authorization: B
 | Требование из `курсовая.PDF` | Где реализовано |
 |---|---|
 | Определение области применения | Раздел «О проекте» и введение отчёта |
-| Бизнес-сущности и use cases (≥ 7 БП) | `UC-1`…`UC-11`, диаграммы Use Case и BPMN 2.0 в `docs/` |
-| Схема БД (≥ 5 таблиц) | 6 таблиц, `src/main/resources/db/migration/V1__init.sql` |
+| Бизнес-сущности и use cases (≥ 7 БП) | `UC-1`…`UC-12` ([docs/use-cases.md](docs/use-cases.md)), диаграммы в `docs/` |
+| Схема БД (≥ 5 таблиц) | 6 таблиц, `src/main/resources/db/migration/V1__init.sql` и `V2__messenger_schema.sql` |
 | Веб-интерфейс | `frontend/` (React + Vite + Tailwind CSS) |
 | Описание HTTP-методов (JSON) | Раздел «HTTP API» и Swagger UI (`/swagger-ui.html`) |
 | Серверная часть на Java (Spring + ORM) | Корень проекта (`pom.xml`, `src/main/java/...`), Spring Boot + JPA |
