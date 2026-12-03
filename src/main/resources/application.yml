@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: multi-messenger
+
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/messenger
+    username: messenger
+    password: messenger
+
+  jpa:
+    hibernate:
+      # Flyway сам создаёт таблицы, а Hibernate только проверяет соответствие @Entity
+      ddl-auto: validate
+    # Печатаем SQL-запросы в консоль, чтобы видеть работу ORM
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+
+  flyway:
+    enabled: true
