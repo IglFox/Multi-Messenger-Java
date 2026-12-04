@@ -119,6 +119,8 @@ public class EmailConnector extends AbstractMessengerConnector {
                 }
                 String[] msgIds = msg.getHeader("Message-ID");
                 String extId = (msgIds != null && msgIds.length > 0) ? msgIds[0] : "imap-" + msg.getMessageNumber();
+                String[] inReplyTo = msg.getHeader("In-Reply-To");
+                String replyToExtId = (inReplyTo != null && inReplyTo.length > 0) ? inReplyTo[0] : null;
                 Instant sentAt = msg.getSentDate() != null ? msg.getSentDate().toInstant() : Instant.now();
                 result.add(new ExternalMessage(
                         extId,
@@ -127,7 +129,10 @@ public class EmailConnector extends AbstractMessengerConnector {
                         msg.getSubject(),
                         extractText(msg),
                         MessageDirection.INCOMING,
-                        sentAt
+                        sentAt,
+                        replyToExtId,
+                        null,
+                        null
                 ));
             }
             return result;
@@ -137,7 +142,13 @@ public class EmailConnector extends AbstractMessengerConnector {
     }
 
     @Override
-    public String sendMessage(ConnectedAccount account, String externalChatId, String subject, String body) {
+    public String sendMessage(
+            ConnectedAccount account,
+            String externalChatId,
+            String subject,
+            String body,
+            String replyToExternalId
+    ) {
         EmailCredentials creds = readCredentials(account, EmailCredentials.class);
         Properties props = new Properties();
         props.put("mail.smtp.auth", "true");
@@ -163,7 +174,16 @@ public class EmailConnector extends AbstractMessengerConnector {
             MimeMessage mime = new MimeMessage(session);
             mime.setFrom(new InternetAddress(creds.email()));
             mime.setRecipients(Message.RecipientType.TO, InternetAddress.parse(externalChatId));
-            mime.setSubject(subject != null && !subject.isBlank() ? subject : "Сообщение из Multi-Messenger", "UTF-8");
+
+            String finalSubject = (subject != null && !subject.isBlank()) ? subject : "Сообщение из Multi-Messenger";
+            if (replyToExternalId != null && !replyToExternalId.isBlank()) {
+                mime.setHeader("In-Reply-To", replyToExternalId);
+                mime.setHeader("References", replyToExternalId);
+                if (!finalSubject.toLowerCase().startsWith("re:")) {
+                    finalSubject = "Re: " + finalSubject;
+                }
+            }
+            mime.setSubject(finalSubject, "UTF-8");
             mime.setText(body != null ? body : "", "UTF-8");
             mime.saveChanges();
 

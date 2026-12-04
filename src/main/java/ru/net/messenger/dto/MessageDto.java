@@ -9,12 +9,16 @@ import java.time.Instant;
 public record MessageDto(
         Long id,
         Long chatId,
+        String externalMessageId,
         ProviderType provider,
         String senderName,
         String subject,
         String body,
         MessageDirection direction,
-        Instant sentAt
+        Instant sentAt,
+        String replyToExternalId,
+        String threadRootExternalId,
+        String replyPreview
 ) {
     public static MessageDto from(Message message) {
         String sender = message.getSenderMember() != null
@@ -24,12 +28,16 @@ public record MessageDto(
         return new MessageDto(
                 message.getId(),
                 message.getChat().getId(),
+                message.getExternalMessageId(),
                 message.getChat().getConnectedAccount().getProvider(),
                 sender,
                 message.getSubject(),
                 message.getBody(),
                 message.getDirection(),
-                message.getSentAt()
+                message.getSentAt(),
+                message.getReplyToExternalId(),
+                message.getThreadRootExternalId(),
+                message.getReplyPreview()
         );
     }
 }

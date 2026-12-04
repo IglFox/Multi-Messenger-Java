@@ -18,6 +18,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.enums.AccountStatus;
@@ -53,8 +54,10 @@ public class TelegramConnector extends AbstractMessengerConnector {
     private final ConnectedAccountRepository accountRepository;
     private final IncomingMessageService incomingMessageService;
     private final RealtimeEventService realtimeEventService;
+    private final TransactionTemplate transactionTemplate;
 
     private final Map<Long, SimpleTelegramClient> activeClients = new ConcurrentHashMap<>();
+    private final Map<Long, CompletableFuture<Void>> readyFutures = new ConcurrentHashMap<>();
     private final Map<Long, CompletableFuture<String>> pendingCodes = new ConcurrentHashMap<>();
     private final Map<Long, CompletableFuture<String>> pendingPasswords = new ConcurrentHashMap<>();
 
@@ -66,6 +69,7 @@ public class TelegramConnector extends AbstractMessengerConnector {
             ConnectedAccountRepository accountRepository,
             IncomingMessageService incomingMessageService,
             RealtimeEventService realtimeEventService,
+            TransactionTemplate transactionTemplate,
             @Value("${app.telegram.api-id}") int apiId,
             @Value("${app.telegram.api-hash}") String apiHash,
             @Value("${app.telegram.sessions-dir}") String sessionsDir
@@ -74,6 +78,7 @@ public class TelegramConnector extends AbstractMessengerConnector {
         this.accountRepository = accountRepository;
         this.incomingMessageService = incomingMessageService;
         this.realtimeEventService = realtimeEventService;
+        this.transactionTemplate = transactionTemplate;
         this.apiId = apiId;
         this.apiHash = apiHash;
         this.sessionsRoot = Path.of(sessionsDir);
@@ -111,6 +116,7 @@ public class TelegramConnector extends AbstractMessengerConnector {
     public void disconnect(Long accountId) {
         pendingCodes.remove(accountId);
         pendingPasswords.remove(accountId);
+        readyFutures.remove(accountId);
         SimpleTelegramClient client = activeClients.remove(accountId);
         if (client != null) {
             try {
@@ -151,29 +157,53 @@ public class TelegramConnector extends AbstractMessengerConnector {
     }
 
     @Override
-    public String sendMessage(ConnectedAccount account, String externalChatId, String subject, String body) {
+    public String sendMessage(
+            ConnectedAccount account,
+            String externalChatId,
+            String subject,
+            String body,
+            String replyToExternalId
+    ) {
         SimpleTelegramClient client = getOrRestoreClient(account);
         try {
             long chatId = Long.parseLong(externalChatId);
+            // Убеждаемся, что чат загружен в память TDLib после возможного перезапуска сервера
+            client.send(new TdApi.GetChat(chatId)).exceptionally(ex -> null).get(5, TimeUnit.SECONDS);
+
             var content = new TdApi.InputMessageText();
             content.text = new TdApi.FormattedText(body, new TdApi.TextEntity[0]);
 
             var request = new TdApi.SendMessage();
             request.chatId = chatId;
             request.inputMessageContent = content;
+            if (replyToExternalId != null && !replyToExternalId.isBlank()) {
+                var replyTo = new TdApi.InputMessageReplyToMessage();
+                replyTo.messageId = Long.parseLong(replyToExternalId);
+                request.replyTo = replyTo;
+            }
 
             TdApi.Message sent = client.sendMessage(request, true).get(15, TimeUnit.SECONDS);
             return String.valueOf(sent.id);
         } catch (Exception e) {
-            throw providerError("Failed to send Telegram message", e);
+            throw providerError("Failed to send Telegram message: " + e.getMessage(), e);
         }
     }
 
     private SimpleTelegramClient getOrRestoreClient(ConnectedAccount account) {
-        return activeClients.computeIfAbsent(
+        SimpleTelegramClient client = activeClients.computeIfAbsent(
                 account.getId(),
                 id -> ensureClientStarted(account, account.getAccountIdentifier())
         );
+        CompletableFuture<Void> ready = readyFutures.get(account.getId());
+        if (ready != null && !ready.isDone()) {
+            try {
+                ready.get(15, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                disconnect(account.getId());
+                throw providerError("Telegram session is not ready yet", e);
+            }
+        }
+        return client;
     }
 
     private SimpleTelegramClient ensureClientStarted(ConnectedAccount account, String phone) {
@@ -195,11 +225,21 @@ public class TelegramConnector extends AbstractMessengerConnector {
 
         SimpleTelegramClientBuilder builder = factory.builder(settings);
         Long accountId = account.getId();
+        CompletableFuture<Void> readyFuture = new CompletableFuture<>();
+        readyFutures.put(accountId, readyFuture);
 
         builder.setClientInteraction(new WebClientInteraction(accountId));
         builder.addUpdateHandler(TdApi.UpdateAuthorizationState.class, update -> {
             if (update.authorizationState instanceof TdApi.AuthorizationStateReady) {
+                readyFuture.complete(null);
                 updateAccountStatus(accountId, AccountStatus.ACTIVE);
+            } else if (update.authorizationState instanceof TdApi.AuthorizationStateClosed
+                    || update.authorizationState instanceof TdApi.AuthorizationStateClosing) {
+                readyFuture.completeExceptionally(new IllegalStateException("Telegram session closed"));
+                readyFutures.remove(accountId, readyFuture);
+                activeClients.remove(accountId);
+                pendingCodes.remove(accountId);
+                pendingPasswords.remove(accountId);
             }
         });
         builder.addUpdateHandler(TdApi.UpdateNewMessage.class, update -> handleIncomingMessage(accountId, update.message));
@@ -208,12 +248,16 @@ public class TelegramConnector extends AbstractMessengerConnector {
     }
 
     private void handleIncomingMessage(Long accountId, TdApi.Message tdMsg) {
-        if (tdMsg == null || !(tdMsg.content instanceof TdApi.MessageText textContent)) {
+        if (tdMsg == null || tdMsg.sendingState != null || !(tdMsg.content instanceof TdApi.MessageText textContent)) {
             return;
         }
         String text = textContent.text != null ? textContent.text.text : "";
         MessageDirection direction = tdMsg.isOutgoing ? MessageDirection.OUTGOING : MessageDirection.INCOMING;
         ChatType fallbackType = tdMsg.chatId < 0 ? ChatType.GROUP : ChatType.PRIVATE;
+        String replyToExtId = null;
+        if (tdMsg.replyTo instanceof TdApi.MessageReplyToMessage reply) {
+            replyToExtId = String.valueOf(reply.messageId);
+        }
         incomingMessageService.recordMessage(
                 accountId,
                 String.valueOf(tdMsg.chatId),
@@ -223,7 +267,10 @@ public class TelegramConnector extends AbstractMessengerConnector {
                 null,
                 text,
                 direction,
-                Instant.ofEpochSecond(tdMsg.date)
+                Instant.ofEpochSecond(tdMsg.date),
+                replyToExtId,
+                null,
+                null
         );
     }
 
@@ -240,11 +287,14 @@ public class TelegramConnector extends AbstractMessengerConnector {
     }
 
     private void updateAccountStatus(Long accountId, AccountStatus status) {
-        accountRepository.findById(accountId).ifPresent(acc -> {
+        Long userId = transactionTemplate.execute(tx -> accountRepository.findById(accountId).map(acc -> {
             acc.setStatus(status);
             accountRepository.save(acc);
-            realtimeEventService.notifyAccountStatus(acc.getUser().getId(), accountId, ProviderType.TELEGRAM, status);
-        });
+            return acc.getUser().getId();
+        }).orElse(null));
+        if (userId != null) {
+            realtimeEventService.notifyAccountStatus(userId, accountId, ProviderType.TELEGRAM, status);
+        }
     }
 
     @PreDestroy

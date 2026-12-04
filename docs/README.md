@@ -16,9 +16,11 @@
 - [ADR-004](./decisions/ADR-004-websocket-stomp-and-async-connectors.md) — STOMP `ChannelInterceptor`, `/error` в `SecurityConfig` и `IncomingMessageService`.
 - [ADR-005](./decisions/ADR-005-monorepo-frontend-vite-proxy.md) — монорепозиторий (`frontend/`) и Vite-прокси для `/api` и `/ws`.
 - [ADR-006](./decisions/ADR-006-db-idempotency-tx-isolation-and-storage.md) — изоляция сетевого I/O от транзакций БД, идемпотентность и вложения.
+- [ADR-007](./decisions/ADR-007-unified-threads-and-replies.md) — унифицированные ответы и треды (`reply_to_external_id`, `thread_root_external_id`, `reply_preview`).
+- [ADR-008](./decisions/ADR-008-frontend-shadcn-mattermost-layout.md) — UI в стиле Mattermost на базе `shadcn/ui`, изоляция тредов и `externalMessageId` в `MessageDto`.
 
-## Диаграммы (запланировано / в работе)
+## Диаграммы
 
-- `use-case.puml` — актуальная Use Case диаграмма (Telegram + Mattermost + Email, заменить устаревший [uml_diagram.png](../uml_diagram.png) с Discord).
-- `er.puml` — актуальная ER-диаграмма на 6 таблиц (расширить [ви.png](../ви.png) таблицей `attachments` и полями внешних ID).
+- [use-case.puml](./use-case.puml) — актуальная Use Case диаграмма (12 сценариев: Telegram, Mattermost, Email).
+- [er.puml](./er.puml) — актуальная ER-диаграмма на 6 таблиц (миграции `V1`–`V4`).
 - `bpmn/` — схемы бизнес-процессов в нотации **BPMN 2.0** (для отчёта).

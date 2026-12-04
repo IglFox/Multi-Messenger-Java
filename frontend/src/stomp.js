@@ -1,0 +1,41 @@
+import { Client } from '@stomp/stompjs';
+
+export function createStompClient(token, { onMessage, onAccountStatus, onConnectChange, onAuthError }) {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const brokerURL = `${protocol}//${window.location.host}/ws`;
+
+  const client = new Client({
+    brokerURL,
+    connectHeaders: {
+      Authorization: `Bearer ${token}`,
+    },
+    reconnectDelay: 5000,
+    onConnect: () => {
+      onConnectChange?.(true);
+      client.subscribe('/user/queue/messages', (frame) => {
+        try {
+          onMessage?.(JSON.parse(frame.body));
+        } catch (e) {
+          console.error('STOMP message parse error', e);
+        }
+      });
+      client.subscribe('/user/queue/accounts', (frame) => {
+        try {
+          onAccountStatus?.(JSON.parse(frame.body));
+        } catch (e) {
+          console.error('STOMP account status parse error', e);
+        }
+      });
+    },
+    onStompError: () => {
+      onConnectChange?.(false);
+      client.deactivate();
+      onAuthError?.();
+    },
+    onDisconnect: () => onConnectChange?.(false),
+    onWebSocketClose: () => onConnectChange?.(false),
+  });
+
+  client.activate();
+  return client;
+}

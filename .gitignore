@@ -41,3 +41,12 @@ build/
 
 ### data ###
 tdlib-sessions
+uploads/
+
+### frontend ###
+frontend/node_modules/
+frontend/dist/
+
+### audit ###
+/*_DRIFT_REPORT.md
+/consolidated_review_report.md

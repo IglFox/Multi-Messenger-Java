@@ -6,6 +6,11 @@ spring:
     virtual:
       enabled: true
 
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
+
   datasource:
     url: jdbc:postgresql://localhost:5433/messenger
     username: messenger
@@ -24,6 +29,10 @@ spring:
   flyway:
     enabled: true
 
+server:
+  error:
+    include-message: always
+
 app:
   jwt:
     # В проде передаётся через переменную окружения JWT_SECRET (Base64 от >= 32 байт)
@@ -39,5 +48,3 @@ app:
     sessions-dir: ./tdlib-sessions
   storage:
     uploads-dir: ./uploads
-  mm:
-    key: ${9fnpczikajggfjk6gezbzujw9a}

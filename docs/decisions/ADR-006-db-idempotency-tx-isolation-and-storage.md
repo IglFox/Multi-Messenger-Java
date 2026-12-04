@@ -13,7 +13,7 @@ Accepted
 3. Отсутствовали `EmailConnector`, загрузка/скачивание вложений (`attachments`) и проверка IMAP при подключении почты.
 
 ## Decision
-1. **Вынос сетевого I/O за пределы транзакций:** в `MessageService` чтение контекста и сохранение результата переведены на короткие программные транзакции через `TransactionTemplate`; внешний вызов `MessengerConnector.sendMessage()` выполняется без открытой транзакции БД.
+1. **Вынос сетевого I/O за пределы транзакций:** в `MessageService`, `AccountService` (`connectMattermost`, `connectEmail`, `startTelegram`, `deleteAccount`) и `ChatService` (`syncAccountChats`) чтение контекста и сохранение результата переведены на короткие программные транзакции через `TransactionTemplate`; внешние вызовы (`sendMessage`, `verifyConnection`, `startLogin`, `disconnect`, `syncChats`, `fetchMessages`) выполняются без открытой транзакции БД (с компенсационным удалением записи при ошибке подключения). При синхронизации истории сообщения сортируются по `sentAt` по возрастанию, а участники (`ChatMember`) создаются в отдельной транзакции.
 2. **Идемпотентность на уровне PostgreSQL:** в миграции [V3__constraints_and_indexes.sql](../../src/main/resources/db/migration/V3__constraints_and_indexes.sql) добавлен частичный уникальный индекс `uq_messages_chat_external_id` на `(chat_id, external_message_id) WHERE external_message_id IS NOT NULL`.
 3. **Вложения и Email:** реализованы `FileService` / `FileController` (хранение в `./uploads` с UUID-именами, ограничение 10 МБ, проверка владельца по `userId`) и `EmailConnector` (`jakarta.mail` IMAP/SMTP с проверкой соединения в `AccountService.connectEmail`).
 

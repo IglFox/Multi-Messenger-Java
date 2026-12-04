@@ -1,0 +1,59 @@
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+
+actor "Гость" as Guest
+actor "Пользователь" as User
+actor "Telegram (TDLib)" as TG
+actor "Mattermost (REST/WS)" as MM
+actor "Email (IMAP/SMTP)" as Mail
+
+rectangle "Мультимессенджер-агрегатор" {
+  package "Аутентификация" {
+    usecase "UC-1: Регистрация" as UC1
+    usecase "UC-2: Вход (JWT)" as UC2
+  }
+
+  package "Подключение аккаунтов" {
+    usecase "UC-3: Подключить Telegram\n(телефон, код, 2FA)" as UC3
+    usecase "UC-4: Подключить Mattermost\n(URL + токен)" as UC4
+    usecase "UC-5: Подключить Email\n(IMAP/SMTP)" as UC5
+    usecase "UC-6: Отключить аккаунт" as UC6
+  }
+
+  package "Чаты и сообщения" {
+    usecase "UC-7: Единый список чатов\nи синхронизация" as UC7
+    usecase "UC-8: История чата\nи вложения" as UC8
+    usecase "UC-9: Приём входящих\nсообщений (WebSocket)" as UC9
+    usecase "UC-10: Отправка сообщения\nи ответы в треды" as UC10
+    usecase "UC-11: Пересылка между\nканалами" as UC11
+    usecase "UC-12: Сквозной поиск" as UC12
+  }
+}
+
+Guest --> UC1
+Guest --> UC2
+
+User --> UC3
+User --> UC4
+User --> UC5
+User --> UC6
+User --> UC7
+User --> UC8
+User --> UC10
+User --> UC11
+User --> UC12
+
+UC3 --> TG
+UC4 --> MM
+UC5 --> Mail
+UC7 --> Mail
+
+TG --> UC9
+MM --> UC9
+
+UC10 --> TG
+UC10 --> MM
+UC10 --> Mail
+UC11 ..> UC10 : <<include>>
+@enduml

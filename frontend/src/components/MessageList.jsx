@@ -1,0 +1,251 @@
+import { useEffect, useRef } from 'react';
+import { Reply, Forward, MessageSquareText } from 'lucide-react';
+import { Avatar } from './ui/avatar.jsx';
+import { Badge } from './ui/badge.jsx';
+import { Tooltip } from './ui/tooltip.jsx';
+import { cn } from '../lib/utils.js';
+
+function formatDayLabel(iso) {
+  const d = new Date(iso);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const msgDay = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const diffDays = Math.round((today - msgDay) / 86400000);
+  if (diffDays === 0) return 'Сегодня';
+  if (diffDays === 1) return 'Вчера';
+  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+function sameDay(a, b) {
+  const da = new Date(a);
+  const db = new Date(b);
+  return (
+    da.getFullYear() === db.getFullYear() &&
+    da.getMonth() === db.getMonth() &&
+    da.getDate() === db.getDate()
+  );
+}
+
+function isFallbackSender(raw) {
+  const trimmed = raw?.trim();
+  return !trimmed || /^Telegram #-?\d+$/i.test(trimmed) || /^-?\d+$/.test(trimmed);
+}
+
+export function pluralizeReplies(count) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return 'ответ';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'ответа';
+  return 'ответов';
+}
+
+export function resolveSenderName(msg, chatTitle, chatType, currentUsername) {
+  if (msg.direction === 'OUTGOING') {
+    return currentUsername || 'Вы';
+  }
+  if (!isFallbackSender(msg.senderName)) {
+    return msg.senderName.trim();
+  }
+  if (chatType === 'PRIVATE' && chatTitle) {
+    return chatTitle;
+  }
+  return 'Участник';
+}
+
+function isGroupedWithPrev(prev, curr, chatTitle, chatType, currentUsername) {
+  if (!prev) return false;
+  if (!sameDay(prev.sentAt, curr.sentAt)) return false;
+  if (prev.direction !== curr.direction) return false;
+  // In group/email chats, never merge incoming messages from unknown/fallback senders
+  if (curr.direction === 'INCOMING' && chatType !== 'PRIVATE') {
+    if (isFallbackSender(prev.senderName) || isFallbackSender(curr.senderName)) {
+      return false;
+    }
+  }
+  const prevName = resolveSenderName(prev, chatTitle, chatType, currentUsername);
+  const currName = resolveSenderName(curr, chatTitle, chatType, currentUsername);
+  if (prevName !== currName) return false;
+  const diffMs = new Date(curr.sentAt) - new Date(prev.sentAt);
+  return diffMs >= 0 && diffMs < 5 * 60 * 1000;
+}
+
+export default function MessageList({
+  chatId,
+  messages,
+  chatTitle,
+  chatType,
+  currentUsername,
+  onReply,
+  onOpenThread,
+  onForward,
+  activeThreadId,
+}) {
+  const endRef = useRef(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatId, messages.length, messages[messages.length - 1]?.id]);
+
+  // Group thread replies by threadRootExternalId and hide them from the main channel feed
+  const rootExtIds = new Set();
+  for (const m of messages) {
+    if (!m.threadRootExternalId && m.externalMessageId) {
+      rootExtIds.add(m.externalMessageId);
+    }
+  }
+
+  const replyCountByRoot = new Map();
+  for (const m of messages) {
+    if (m.threadRootExternalId) {
+      replyCountByRoot.set(
+        m.threadRootExternalId,
+        (replyCountByRoot.get(m.threadRootExternalId) || 0) + 1
+      );
+    }
+  }
+
+  const visibleMessages = messages.filter(
+    (m) => !(m.threadRootExternalId && rootExtIds.has(m.threadRootExternalId))
+  );
+
+  return (
+    <div className="flex-1 overflow-y-auto py-4">
+      {visibleMessages.length === 0 ? (
+        <div className="h-full flex flex-col items-center justify-center text-muted-foreground gap-2 px-4">
+          <MessageSquareText className="h-8 w-8 opacity-30" />
+          <p className="text-sm">В этом чате пока нет сообщений</p>
+        </div>
+      ) : (
+        visibleMessages.map((msg, idx) => {
+          const prev = idx > 0 ? visibleMessages[idx - 1] : null;
+          const showDateDivider = !prev || !sameDay(prev.sentAt, msg.sentAt);
+          const grouped =
+            !showDateDivider &&
+            isGroupedWithPrev(prev, msg, chatTitle, chatType, currentUsername);
+          const isOutgoing = msg.direction === 'OUTGOING';
+          const displayName = resolveSenderName(msg, chatTitle, chatType, currentUsername);
+          const timeStr = new Date(msg.sentAt).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+
+          const threadReplies = !msg.threadRootExternalId && msg.externalMessageId
+            ? replyCountByRoot.get(msg.externalMessageId) || 0
+            : 0;
+
+          return (
+            <div key={msg.id}>
+              {showDateDivider && (
+                <div className="relative flex items-center my-4 px-5">
+                  <div className="flex-1 border-t border-border" />
+                  <span className="mx-3 rounded-full border border-border bg-background px-3 py-0.5 text-[11px] font-semibold text-muted-foreground shadow-2xs">
+                    {formatDayLabel(msg.sentAt)}
+                  </span>
+                  <div className="flex-1 border-t border-border" />
+                </div>
+              )}
+
+              <div
+                className={cn(
+                  'group relative flex gap-3 px-5 py-1 hover:bg-muted/50 transition-colors',
+                  grouped ? 'pt-0.5' : 'pt-2.5',
+                  activeThreadId === msg.id && 'bg-accent/50'
+                )}
+              >
+                {/* Hover Action Bar (Mattermost style) */}
+                <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute right-5 -top-3 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-sm">
+                  <Tooltip content="Ответить">
+                    <button
+                      type="button"
+                      onClick={() => onReply(msg)}
+                      className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer"
+                    >
+                      <Reply className="h-3.5 w-3.5" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip content="Открыть тред">
+                    <button
+                      type="button"
+                      onClick={() => onOpenThread(msg)}
+                      className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer"
+                    >
+                      <MessageSquareText className="h-3.5 w-3.5" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip content="Переслать в другой чат">
+                    <button
+                      type="button"
+                      onClick={() => onForward(msg)}
+                      className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer"
+                    >
+                      <Forward className="h-3.5 w-3.5" />
+                    </button>
+                  </Tooltip>
+                </div>
+
+                {/* Left column: Avatar or compact timestamp */}
+                <div className="w-9 shrink-0 flex justify-center">
+                  {!grouped ? (
+                    <Avatar name={displayName} size="md" className="mt-0.5" />
+                  ) : (
+                    <span className="opacity-0 group-hover:opacity-100 text-[10px] text-muted-foreground pt-1 select-none">
+                      {timeStr}
+                    </span>
+                  )}
+                </div>
+
+                {/* Right column: Header + Body */}
+                <div className="flex-1 min-w-0">
+                  {!grouped && (
+                    <div className="flex items-baseline gap-2 mb-0.5">
+                      <span className="text-[13.5px] font-bold text-foreground">
+                        {displayName}
+                      </span>
+                      {isOutgoing && (
+                        <Badge variant="secondary" className="text-[9px] px-1.5 py-0">
+                          Вы
+                        </Badge>
+                      )}
+                      <span className="text-[11px] text-muted-foreground">{timeStr}</span>
+                    </div>
+                  )}
+
+                  {msg.replyPreview && (
+                    <div className="mb-1.5 border-l-2 border-primary/60 pl-2.5 py-0.5 text-xs text-muted-foreground bg-muted/40 rounded-r line-clamp-1">
+                      {msg.replyPreview}
+                    </div>
+                  )}
+
+                  {msg.subject && (
+                    <div className="mb-1 inline-block rounded bg-amber-500/12 border border-amber-500/25 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                      {msg.subject}
+                    </div>
+                  )}
+
+                  <p className="text-[14px] leading-relaxed text-foreground/95 whitespace-pre-wrap break-words">
+                    {msg.body}
+                  </p>
+
+                  {threadReplies > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenThread(msg)}
+                      className="mt-1.5 inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-accent transition cursor-pointer"
+                    >
+                      <MessageSquareText className="h-3 w-3" />
+                      <span>
+                        {threadReplies} {pluralizeReplies(threadReplies)}
+                      </span>
+                      <span className="text-muted-foreground">• Открыть тред</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })
+      )}
+      <div ref={endRef} />
+    </div>
+  );
+}

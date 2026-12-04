@@ -34,6 +34,15 @@ public class Message {
     @Column(name = "external_message_id")
     private String externalMessageId;
 
+    @Column(name = "reply_to_external_id")
+    private String replyToExternalId;
+
+    @Column(name = "thread_root_external_id")
+    private String threadRootExternalId;
+
+    @Column(name = "reply_preview")
+    private String replyPreview;
+
     @Column
     private String subject;
 
@@ -82,6 +91,30 @@ public class Message {
 
     public String getExternalMessageId() {
         return externalMessageId;
+    }
+
+    public String getReplyToExternalId() {
+        return replyToExternalId;
+    }
+
+    public void setReplyToExternalId(String replyToExternalId) {
+        this.replyToExternalId = replyToExternalId;
+    }
+
+    public String getThreadRootExternalId() {
+        return threadRootExternalId;
+    }
+
+    public void setThreadRootExternalId(String threadRootExternalId) {
+        this.threadRootExternalId = threadRootExternalId;
+    }
+
+    public String getReplyPreview() {
+        return replyPreview;
+    }
+
+    public void setReplyPreview(String replyPreview) {
+        this.replyPreview = replyPreview;
     }
 
     public String getSubject() {

@@ -1,5 +1,6 @@
 package ru.net.messenger.service;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -60,30 +61,74 @@ public class MessageService {
         OutboundTarget target = transactionTemplate.execute(status -> {
             Chat chat = chatService.getOwnedChat(userId, chatId);
             ConnectedAccount account = chat.getConnectedAccount();
-            // Инициализируем user внутри транзакции, т.к. он нужен для AAD-контекста в AbstractMessengerConnector
             account.getUser().getId();
-            return new OutboundTarget(account, account.getProvider(), chat.getExternalChatId());
+
+            String replyToExtId = null;
+            String threadRootExtId = null;
+            String replyPreview = null;
+
+            if (request.replyToMessageId() != null) {
+                Message parent = messageRepository.findById(request.replyToMessageId())
+                        .filter(m -> m.getChat().getId().equals(chatId))
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Reply target not found in this chat"));
+                replyToExtId = parent.getExternalMessageId();
+                threadRootExtId = parent.getThreadRootExternalId() != null
+                        ? parent.getThreadRootExternalId()
+                        : parent.getExternalMessageId();
+                replyPreview = IncomingMessageService.truncatePreview(parent.getBody());
+                if (replyPreview == null) {
+                    replyPreview = "Исходное сообщение недоступно";
+                }
+            }
+
+            return new OutboundTarget(
+                    account,
+                    account.getProvider(),
+                    chat.getExternalChatId(),
+                    replyToExtId,
+                    threadRootExtId,
+                    replyPreview
+            );
         });
 
-        String externalId = connectorRegistry
-                .getRequired(target.provider())
-                .sendMessage(target.account(), target.externalChatId(), request.subject(), request.body());
+        var connector = connectorRegistry.getRequired(target.provider());
+        String connectorReplyId = connector.useThreadRootForReply()
+                ? target.threadRootExtId()
+                : target.replyToExtId();
+
+        String externalId = connector.sendMessage(
+                target.account(), target.externalChatId(), request.subject(), request.body(), connectorReplyId
+        );
 
         Instant now = Instant.now();
-        MessageDto dto = transactionTemplate.execute(status -> {
-            Chat chat = chatService.getOwnedChat(userId, chatId);
-            Message saved = messageRepository.save(new Message(
-                    chat,
-                    null,
-                    externalId,
-                    request.subject(),
-                    request.body(),
-                    MessageDirection.OUTGOING,
-                    now
-            ));
-            chat.setLastMessageAt(now);
-            return MessageDto.from(saved);
-        });
+        MessageDto dto;
+        try {
+            dto = transactionTemplate.execute(status -> {
+                Chat chat = chatService.getOwnedChat(userId, chatId);
+                Message msg = new Message(
+                        chat,
+                        null,
+                        externalId,
+                        request.subject(),
+                        request.body(),
+                        MessageDirection.OUTGOING,
+                        now
+                );
+                msg.setReplyToExternalId(target.replyToExtId());
+                msg.setThreadRootExternalId(connector.useThreadRootForReply() ? target.threadRootExtId() : null);
+                msg.setReplyPreview(target.replyPreview());
+
+                Message saved = messageRepository.save(msg);
+                chat.setLastMessageAt(now);
+                return MessageDto.from(saved);
+            });
+        } catch (DataIntegrityViolationException e) {
+            // Гонка с WS-эхом: сообщение с этим externalId уже сохранено фоновым потоком
+            dto = transactionTemplate.execute(status -> messageRepository
+                    .findByChatIdAndExternalMessageId(chatId, externalId)
+                    .map(MessageDto::from)
+                    .orElseThrow(() -> e));
+        }
 
         realtimeEventService.notifyNewMessage(userId, dto);
         return dto;
@@ -104,7 +149,7 @@ public class MessageService {
         String forwardedBody = "[Переслано из " + source.provider() + "]\n"
                 + (source.body() != null ? source.body() : "");
 
-        return sendMessage(userId, targetChatId, new SendMessageRequest(forwardedBody, source.subject()));
+        return sendMessage(userId, targetChatId, new SendMessageRequest(forwardedBody, source.subject(), null));
     }
 
     @Transactional(readOnly = true)
@@ -118,7 +163,14 @@ public class MessageService {
                 .toList();
     }
 
-    private record OutboundTarget(ConnectedAccount account, ProviderType provider, String externalChatId) {
+    private record OutboundTarget(
+            ConnectedAccount account,
+            ProviderType provider,
+            String externalChatId,
+            String replyToExtId,
+            String threadRootExtId,
+            String replyPreview
+    ) {
     }
 
     private record ForwardSource(ProviderType provider, String subject, String body) {

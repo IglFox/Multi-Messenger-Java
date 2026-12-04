@@ -60,6 +60,11 @@ public class MattermostConnector extends AbstractMessengerConnector {
     }
 
     @Override
+    public boolean useThreadRootForReply() {
+        return true;
+    }
+
+    @Override
     public void verifyConnection(ConnectedAccount account) {
         MattermostCredentials creds = readCredentials(account, MattermostCredentials.class);
         JsonNode me = getJson(creds, "/api/v4/users/me");
@@ -108,13 +113,22 @@ public class MattermostConnector extends AbstractMessengerConnector {
         if (order.isArray()) {
             for (JsonNode postIdNode : order) {
                 JsonNode post = posts.path(postIdNode.asText());
-                if (post.isMissingNode()) {
+                if (post.isMissingNode() || !post.path("type").asText("").isBlank()) {
                     continue;
                 }
                 String senderId = post.path("user_id").asText();
                 MessageDirection dir = senderId.equals(mmUserId)
                         ? MessageDirection.OUTGOING
                         : MessageDirection.INCOMING;
+                String rootId = post.path("root_id").asText("");
+                String replyTo = rootId.isBlank() ? null : rootId;
+                String preview = null;
+                if (replyTo != null) {
+                    JsonNode parent = posts.path(replyTo);
+                    if (!parent.isMissingNode()) {
+                        preview = IncomingMessageService.truncatePreview(parent.path("message").asText(""));
+                    }
+                }
                 result.add(new ExternalMessage(
                         post.path("id").asText(),
                         senderId,
@@ -122,7 +136,10 @@ public class MattermostConnector extends AbstractMessengerConnector {
                         null,
                         post.path("message").asText(""),
                         dir,
-                        Instant.ofEpochMilli(post.path("create_at").asLong(System.currentTimeMillis()))
+                        Instant.ofEpochMilli(post.path("create_at").asLong(System.currentTimeMillis())),
+                        replyTo,
+                        replyTo,
+                        preview
                 ));
             }
         }
@@ -130,13 +147,32 @@ public class MattermostConnector extends AbstractMessengerConnector {
     }
 
     @Override
-    public String sendMessage(ConnectedAccount account, String externalChatId, String subject, String body) {
+    public String sendMessage(
+            ConnectedAccount account,
+            String externalChatId,
+            String subject,
+            String body,
+            String replyToExternalId
+    ) {
         MattermostCredentials creds = readCredentials(account, MattermostCredentials.class);
-        JsonNode created = postJson(creds, "/api/v4/posts", Map.of(
-                "channel_id", externalChatId,
-                "message", body
-        ));
+        Map<String, Object> payload = new java.util.HashMap<>();
+        payload.put("channel_id", externalChatId);
+        payload.put("message", body);
+        if (replyToExternalId != null && !replyToExternalId.isBlank()) {
+            String resolvedRootId = resolveTrueRootId(creds, replyToExternalId);
+            payload.put("root_id", resolvedRootId);
+        }
+        JsonNode created = postJson(creds, "/api/v4/posts", payload);
         return created.path("id").asText();
+    }
+
+    private String resolveTrueRootId(MattermostCredentials creds, String postId) {
+        JsonNode post = getJson(creds, "/api/v4/posts/" + postId);
+        if (!post.path("type").asText("").isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Нельзя ответить в тред на системное сообщение Mattermost");
+        }
+        String existingRoot = post.path("root_id").asText("");
+        return existingRoot.isBlank() ? postId : existingRoot;
     }
 
     public void disconnect(Long accountId) {
@@ -222,6 +258,9 @@ public class MattermostConnector extends AbstractMessengerConnector {
                     ? MessageDirection.OUTGOING
                     : MessageDirection.INCOMING;
 
+            String rootId = post.path("root_id").asText("");
+            String replyTo = rootId.isBlank() ? null : rootId;
+
             incomingMessageService.recordMessage(
                     accountId,
                     post.path("channel_id").asText(),
@@ -231,7 +270,10 @@ public class MattermostConnector extends AbstractMessengerConnector {
                     null,
                     post.path("message").asText(""),
                     direction,
-                    Instant.ofEpochMilli(post.path("create_at").asLong(System.currentTimeMillis()))
+                    Instant.ofEpochMilli(post.path("create_at").asLong(System.currentTimeMillis())),
+                    replyTo,
+                    replyTo,
+                    null
             );
         } catch (Exception e) {
             log.debug("Failed to parse Mattermost WS frame", e);
@@ -269,6 +311,10 @@ public class MattermostConnector extends AbstractMessengerConnector {
     private JsonNode execute(HttpRequest req) {
         try {
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() == 400) {
+                JsonNode err = objectMapper().readTree(resp.body());
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, err.path("message").asText("Mattermost rejected request"));
+            }
             if (resp.statusCode() == 401 || resp.statusCode() == 403) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Mattermost access token");
             }

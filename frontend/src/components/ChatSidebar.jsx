@@ -1,0 +1,229 @@
+import { useState } from 'react';
+import {
+  Plus,
+  Search,
+  Hash,
+  Mail,
+  Send,
+  Server,
+  MessageSquare,
+  ChevronDown,
+  ChevronRight,
+} from 'lucide-react';
+import { cn } from '../lib/utils.js';
+import { Avatar } from './ui/avatar.jsx';
+import { Tooltip } from './ui/tooltip.jsx';
+
+const PROVIDERS = [
+  { id: null, label: 'Все', short: 'Все' },
+  { id: 'TELEGRAM', label: 'Telegram', short: 'TG' },
+  { id: 'MATTERMOST', label: 'Mattermost', short: 'MM' },
+  { id: 'EMAIL', label: 'Email', short: 'Mail' },
+];
+
+const PROVIDER_SHORT = {
+  TELEGRAM: 'TG',
+  MATTERMOST: 'MM',
+  EMAIL: 'Mail',
+};
+
+const PROVIDER_DOT = {
+  TELEGRAM: 'bg-sky-400',
+  MATTERMOST: 'bg-indigo-400',
+  EMAIL: 'bg-amber-400',
+};
+
+function ChatIcon({ chat }) {
+  if (chat.type === 'EMAIL_THREAD') {
+    return <Mail className="h-3.5 w-3.5 text-sidebar-muted shrink-0" />;
+  }
+  if (chat.type === 'PRIVATE') {
+    return <Avatar name={chat.title} size="xs" />;
+  }
+  return <Hash className="h-3.5 w-3.5 text-sidebar-muted shrink-0" />;
+}
+
+export default function ChatSidebar({
+  chats,
+  selectedChatId,
+  onSelectChat,
+  providerFilter,
+  onProviderFilterChange,
+  onOpenAccounts,
+  accountsCount,
+}) {
+  const [localFilter, setLocalFilter] = useState('');
+  const [channelsOpen, setChannelsOpen] = useState(true);
+  const [dmsOpen, setDmsOpen] = useState(true);
+
+  const filtered = chats.filter((c) => {
+    if (!localFilter.trim()) return true;
+    return c.title?.toLowerCase().includes(localFilter.trim().toLowerCase());
+  });
+
+  const channelChats = filtered.filter((c) => c.type !== 'PRIVATE');
+  const dmChats = filtered.filter((c) => c.type === 'PRIVATE');
+
+  return (
+    <aside className="w-64 lg:w-72 shrink-0 bg-sidebar text-sidebar-foreground border-r border-sidebar-border flex flex-col select-none">
+      {/* Workspace Header */}
+      <div className="h-12 px-4 flex items-center justify-between border-b border-sidebar-border shrink-0">
+        <div className="min-w-0">
+          <div className="text-sm font-bold text-white truncate">Workspace</div>
+          <div className="text-[11px] text-sidebar-muted">
+            {accountsCount} {accountsCount === 1 ? 'аккаунт' : 'аккаунтов'}
+          </div>
+        </div>
+        <Tooltip content="Подключить аккаунт">
+          <button
+            type="button"
+            onClick={onOpenAccounts}
+            className="h-7 w-7 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </Tooltip>
+      </div>
+
+      {/* Find channel & provider tabs */}
+      <div className="p-3 space-y-2.5 border-b border-sidebar-border shrink-0">
+        <div className="relative flex items-center">
+          <Search className="h-3.5 w-3.5 text-sidebar-muted absolute left-2.5 pointer-events-none" />
+          <input
+            type="text"
+            value={localFilter}
+            onChange={(e) => setLocalFilter(e.target.value)}
+            placeholder="Найти чат..."
+            className="w-full h-8 rounded-md bg-white/8 border border-white/10 pl-8 pr-2.5 text-xs text-white placeholder:text-sidebar-muted outline-none focus:bg-white/12 focus:border-white/25 transition"
+          />
+        </div>
+
+        <div className="grid grid-cols-4 gap-1 rounded-md bg-black/20 p-0.5">
+          {PROVIDERS.map((p) => {
+            const active = providerFilter === p.id;
+            return (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => onProviderFilterChange(p.id)}
+                className={cn(
+                  'py-1 rounded text-[11px] font-medium transition cursor-pointer',
+                  active
+                    ? 'bg-white/18 text-white shadow-xs'
+                    : 'text-sidebar-muted hover:text-white'
+                )}
+              >
+                {p.short}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Chat lists */}
+      <div className="flex-1 overflow-y-auto py-2 px-2 space-y-4">
+        {/* Channels & Groups */}
+        <div>
+          <button
+            type="button"
+            onClick={() => setChannelsOpen((v) => !v)}
+            className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-semibold tracking-wider uppercase text-sidebar-muted hover:text-white transition cursor-pointer"
+          >
+            <span className="flex items-center gap-1">
+              {channelsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              Каналы и почта
+            </span>
+            <span className="text-[10px] opacity-75">{channelChats.length}</span>
+          </button>
+
+          {channelsOpen && (
+            <div className="mt-0.5 space-y-0.5">
+              {channelChats.map((chat) => (
+                <ChatRow
+                  key={chat.id}
+                  chat={chat}
+                  active={selectedChatId === chat.id}
+                  onSelect={() => onSelectChat(chat)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Direct Messages */}
+        <div>
+          <button
+            type="button"
+            onClick={() => setDmsOpen((v) => !v)}
+            className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-semibold tracking-wider uppercase text-sidebar-muted hover:text-white transition cursor-pointer"
+          >
+            <span className="flex items-center gap-1">
+              {dmsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              Личные сообщения
+            </span>
+            <span className="text-[10px] opacity-75">{dmChats.length}</span>
+          </button>
+
+          {dmsOpen && (
+            <div className="mt-0.5 space-y-0.5">
+              {dmChats.map((chat) => (
+                <ChatRow
+                  key={chat.id}
+                  chat={chat}
+                  active={selectedChatId === chat.id}
+                  onSelect={() => onSelectChat(chat)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        {filtered.length === 0 && (
+          <div className="px-3 py-6 text-center text-xs text-sidebar-muted">
+            <MessageSquare className="h-5 w-5 mx-auto mb-1.5 opacity-40" />
+            Чаты не найдены
+          </div>
+        )}
+      </div>
+
+      {/* Footer quick action */}
+      <div className="p-2.5 border-t border-sidebar-border shrink-0">
+        <button
+          type="button"
+          onClick={onOpenAccounts}
+          className="w-full flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium text-sidebar-muted hover:text-white hover:bg-white/8 transition cursor-pointer"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Добавить аккаунт
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+function ChatRow({ chat, active, onSelect }) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={cn(
+        'w-full flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] transition cursor-pointer group',
+        active
+          ? 'bg-sidebar-accent text-white font-medium'
+          : 'text-sidebar-foreground/85 hover:bg-white/8 hover:text-white'
+      )}
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <ChatIcon chat={chat} />
+        <span className="truncate">{chat.title}</span>
+      </div>
+      <span
+        className="shrink-0 flex items-center gap-1 text-[10px] text-sidebar-muted group-hover:text-white/80"
+        title={chat.provider}
+      >
+        <span className={cn('h-1.5 w-1.5 rounded-full', PROVIDER_DOT[chat.provider] || 'bg-zinc-400')} />
+        {PROVIDER_SHORT[chat.provider] || chat.provider}
+      </span>
+    </button>
+  );
+}

@@ -1,0 +1,76 @@
+@startuml
+hide circle
+skinparam linetype ortho
+
+entity "users" {
+  * id : bigserial <<PK>>
+  --
+  * username : varchar(50) <<UQ>>
+  * email : varchar(120) <<UQ>>
+  * password_hash : varchar(255)
+  * created_at : timestamptz
+}
+
+entity "connected_accounts" {
+  * id : bigserial <<PK>>
+  --
+  * user_id : bigint <<FK>>
+  * provider : varchar(20)
+  * account_identifier : varchar(150)
+  encrypted_credentials : text
+  session_path : varchar(255)
+  * status : varchar(30)
+  * created_at : timestamptz
+}
+
+entity "chats" {
+  * id : bigserial <<PK>>
+  --
+  * connected_account_id : bigint <<FK>>
+  * external_chat_id : varchar(255)
+  * type : varchar(20)
+  * title : varchar(255)
+  last_message_at : timestamptz
+}
+
+entity "chat_members" {
+  * id : bigserial <<PK>>
+  --
+  * chat_id : bigint <<FK>>
+  * external_user_id : varchar(255)
+  * display_name : varchar(150)
+  contact_handle : varchar(150)
+}
+
+entity "messages" {
+  * id : bigserial <<PK>>
+  --
+  * chat_id : bigint <<FK>>
+  sender_member_id : bigint <<FK>>
+  external_message_id : varchar(255)
+  reply_to_external_id : varchar(255)
+  thread_root_external_id : varchar(255)
+  reply_preview : varchar(255)
+  subject : varchar(255)
+  body : text
+  * direction : varchar(20)
+  * sent_at : timestamptz
+}
+
+entity "attachments" {
+  * id : bigserial <<PK>>
+  --
+  * message_id : bigint <<FK>>
+  * file_name : varchar(255)
+  * mime_type : varchar(120)
+  * file_size : bigint
+  * storage_path : varchar(500)
+}
+
+users ||--o{ connected_accounts
+connected_accounts ||--o{ chats
+chats ||--o{ chat_members
+chats ||--o{ messages
+chat_members |o--o{ messages
+messages ||--o{ attachments
+@enduml

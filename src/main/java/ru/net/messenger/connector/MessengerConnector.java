@@ -20,6 +20,14 @@ public interface MessengerConnector {
     ProviderType provider();
 
     /**
+     * Если true, при ответе на сообщение коннектору передаётся корень треда (Mattermost root_id),
+     * иначе — ID конкретного сообщения (Telegram, Email).
+     */
+    default boolean useThreadRootForReply() {
+        return false;
+    }
+
+    /**
      * Проверяет валидность учётных данных (токена, IMAP/SMTP и т.д.) при подключении.
      */
     default void verifyConnection(ConnectedAccount account) {
@@ -40,7 +48,17 @@ public interface MessengerConnector {
     /**
      * Отправляет сообщение во внешний мессенджер или письмо и возвращает externalMessageId.
      */
-    String sendMessage(ConnectedAccount account, String externalChatId, String subject, String body);
+    default String sendMessage(ConnectedAccount account, String externalChatId, String subject, String body) {
+        return sendMessage(account, externalChatId, subject, body, null);
+    }
+
+    String sendMessage(
+            ConnectedAccount account,
+            String externalChatId,
+            String subject,
+            String body,
+            String replyToExternalId
+    );
 
     record ExternalChat(
             String externalChatId,
@@ -57,7 +75,21 @@ public interface MessengerConnector {
             String subject,
             String body,
             MessageDirection direction,
-            Instant sentAt
+            Instant sentAt,
+            String replyToExternalId,
+            String threadRootExternalId,
+            String replyPreview
     ) {
+        public ExternalMessage(
+                String externalMessageId,
+                String senderExternalId,
+                String senderName,
+                String subject,
+                String body,
+                MessageDirection direction,
+                Instant sentAt
+        ) {
+            this(externalMessageId, senderExternalId, senderName, subject, body, direction, sentAt, null, null, null);
+        }
     }
 }
