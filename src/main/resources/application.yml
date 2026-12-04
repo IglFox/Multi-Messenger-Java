@@ -29,3 +29,6 @@ app:
     # В проде передаётся через переменную окружения JWT_SECRET (Base64 от >= 32 байт)
     secret: ${JWT_SECRET:bXVsdGktbWVzc2VuZ2VyLWRldi1qd3Qtc2VjcmV0LWtleS0yNTYtYml0cyE=}
     expiration-ms: 86400000 # 24 часа
+  encryption:
+    # Base64-ключ ровно 32 байта (256 бит) для шифрования токенов/паролей в БД
+    key: ${APP_ENCRYPTION_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}

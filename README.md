@@ -75,11 +75,12 @@ Multi-Messenger-Java/
 │   ├── java/ru/net/messenger/
 │   │   ├── config/                # Security, JWT (JwtService, JwtAuthFilter, SecurityConfig)
 │   │   ├── domain/                # JPA-сущности (6 таблиц)
+│   │   │   └── enums/             # Перечисления (ProviderType, AccountStatus, ChatType, MessageDirection)
 │   │   ├── repo/                  # Spring Data JPA репозитории
 │   │   ├── dto/                   # DTO для REST с валидацией
-│   │   ├── service/               # Бизнес-логика (UserService, AuthService)
-│   │   ├── web/                   # REST-контроллеры (HealthController, AuthController, UserController)
-│   │   ├── connector/             # (в разработке) MessengerConnector, Telegram/Mattermost/Email
+│   │   ├── service/               # UserService, AuthService, AccountService, ChatService, MessageService, CryptoService
+│   │   ├── web/                   # Health, Auth, User, Account, Chat, Message контроллеры
+│   │   ├── connector/             # MessengerConnector, ConnectorRegistry (реализации провайдеров — в разработке)
 │   │   └── web/ws/                # (в разработке) STOMP-контроллеры
 │   └── resources/
 │       ├── application.yml        # Конфигурация Spring, PostgreSQL, Flyway, JWT
@@ -118,7 +119,7 @@ export APP_ENCRYPTION_KEY=your_32byte_aes_key
 ```
 
 Backend стартует на `http://localhost:8080`. Миграции Flyway (`V1__init.sql`, `V2__messenger_schema.sql`) применяются автоматически.
-*(Swagger UI и коннекторы Telegram/Mattermost/Email подключаются на следующих этапах; сейчас доступны `/api/health`, `/api/auth/register`, `/api/auth/login`, `/api/auth/me`, `/api/users`.)*
+*(Swagger UI, WebSocket и реализации коннекторов подключаются на следующих этапах; сейчас доступны REST-эндпоинты `/api/health`, `/api/auth/*`, `/api/users`, `/api/accounts/*`, `/api/chats/*`, `/api/messages/*`.)*
 
 ### 3. Запустить frontend
 
@@ -153,6 +154,7 @@ npm run dev
 | `POST` | `/api/accounts/telegram/{id}/password` | `{password}` | `200 {accountId, authState}` |
 | `POST` | `/api/accounts/mattermost` | `{serverUrl, accessToken}` | `201 AccountDto` |
 | `POST` | `/api/accounts/email` | `{email, imapHost, imapPort, smtpHost, smtpPort, appPassword}` | `201 AccountDto` |
+| `POST` | `/api/accounts/{id}/sync` | — | `200` |
 | `DELETE` | `/api/accounts/{id}` | — | `204` |
 
 ### Чаты и треды
@@ -161,14 +163,13 @@ npm run dev
 |---|---|---|---|
 | `GET` | `/api/chats?provider=&accountId=` | — | `200 [ChatDto]` |
 | `GET` | `/api/chats/{id}` | — | `200 ChatDto` |
-| `POST` | `/api/chats/{id}/sync` | — | `200` |
 
 ### Сообщения, пересылка и поиск
 
 | Метод | Путь | Тело запроса | Ответ |
 |---|---|---|---|
-| `GET` | `/api/chats/{id}/messages?before=&limit=` | — | `200 [MessageDto]` |
-| `POST` | `/api/chats/{id}/messages` | `{body, subject?, attachmentIds?}` | `201 MessageDto` |
+| `GET` | `/api/chats/{id}/messages?limit=` | — | `200 [MessageDto]` |
+| `POST` | `/api/chats/{id}/messages` | `{body, subject?}` | `201 MessageDto` |
 | `POST` | `/api/messages/{id}/forward` | `{targetChatId}` | `201 MessageDto` |
 | `GET` | `/api/messages/search?q=` | — | `200 [MessageDto]` |
 
