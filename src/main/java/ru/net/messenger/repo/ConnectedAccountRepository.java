@@ -2,7 +2,7 @@ package ru.net.messenger.repo;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import ru.net.messenger.domain.ConnectedAccount;
-import ru.net.messenger.domain.ProviderType;
+import ru.net.messenger.domain.enums.ProviderType;
 
 import java.util.List;
 import java.util.Optional;

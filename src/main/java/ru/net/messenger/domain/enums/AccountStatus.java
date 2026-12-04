@@ -1,4 +1,4 @@
-package ru.net.messenger.domain;
+package ru.net.messenger.domain.enums;
 
 public enum AccountStatus {
     PENDING,
