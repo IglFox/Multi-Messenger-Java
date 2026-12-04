@@ -1,0 +1,83 @@
+package ru.net.messenger.domain;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+
+import java.time.Instant;
+
+@Entity
+@Table(name = "chats")
+public class Chat {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "connected_account_id", nullable = false)
+    private ConnectedAccount connectedAccount;
+
+    @Column(name = "external_chat_id", nullable = false)
+    private String externalChatId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private ChatType type;
+
+    @Column(nullable = false)
+    private String title;
+
+    @Column(name = "last_message_at")
+    private Instant lastMessageAt;
+
+    protected Chat() {
+    }
+
+    public Chat(ConnectedAccount connectedAccount, String externalChatId, ChatType type, String title) {
+        this.connectedAccount = connectedAccount;
+        this.externalChatId = externalChatId;
+        this.type = type;
+        this.title = title;
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public ConnectedAccount getConnectedAccount() {
+        return connectedAccount;
+    }
+
+    public String getExternalChatId() {
+        return externalChatId;
+    }
+
+    public ChatType getType() {
+        return type;
+    }
+
+    public String getTitle() {
+        return title;
+    }
+
+    public void setTitle(String title) {
+        this.title = title;
+    }
+
+    public Instant getLastMessageAt() {
+        return lastMessageAt;
+    }
+
+    public void setLastMessageAt(Instant lastMessageAt) {
+        this.lastMessageAt = lastMessageAt;
+    }
+}
