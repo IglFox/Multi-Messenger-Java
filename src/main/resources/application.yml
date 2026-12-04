@@ -7,7 +7,7 @@ spring:
       enabled: true
 
   datasource:
-    url: jdbc:postgresql://localhost:5432/messenger
+    url: jdbc:postgresql://localhost:5433/messenger
     username: messenger
     password: messenger
 
@@ -32,3 +32,12 @@ app:
   encryption:
     # Base64-ключ ровно 32 байта (256 бит) для шифрования токенов/паролей в БД
     key: ${APP_ENCRYPTION_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+  telegram:
+    # Ключи приложения из https://my.telegram.org (задаются через переменные окружения)
+    api-id: ${TELEGRAM_API_ID:0}
+    api-hash: ${TELEGRAM_API_HASH:}
+    sessions-dir: ./tdlib-sessions
+  storage:
+    uploads-dir: ./uploads
+  mm:
+    key: ${9fnpczikajggfjk6gezbzujw9a}

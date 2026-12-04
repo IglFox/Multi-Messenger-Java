@@ -14,6 +14,9 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.net.messenger.dto.AccountDto;
 import ru.net.messenger.dto.ConnectEmailRequest;
 import ru.net.messenger.dto.ConnectMattermostRequest;
+import ru.net.messenger.dto.StartTelegramRequest;
+import ru.net.messenger.dto.TelegramCodeRequest;
+import ru.net.messenger.dto.TelegramPasswordRequest;
 import ru.net.messenger.service.AccountService;
 import ru.net.messenger.service.ChatService;
 
@@ -34,6 +37,33 @@ public class AccountController {
     @GetMapping
     public List<AccountDto> list(@AuthenticationPrincipal Long userId) {
         return accountService.listUserAccounts(userId);
+    }
+
+    @PostMapping("/telegram/start")
+    @ResponseStatus(HttpStatus.CREATED)
+    public AccountDto startTelegram(
+            @AuthenticationPrincipal Long userId,
+            @Valid @RequestBody StartTelegramRequest request
+    ) {
+        return accountService.startTelegram(userId, request.phone());
+    }
+
+    @PostMapping("/telegram/{id}/code")
+    public AccountDto submitTelegramCode(
+            @AuthenticationPrincipal Long userId,
+            @PathVariable Long id,
+            @Valid @RequestBody TelegramCodeRequest request
+    ) {
+        return accountService.submitTelegramCode(userId, id, request.code());
+    }
+
+    @PostMapping("/telegram/{id}/password")
+    public AccountDto submitTelegramPassword(
+            @AuthenticationPrincipal Long userId,
+            @PathVariable Long id,
+            @Valid @RequestBody TelegramPasswordRequest request
+    ) {
+        return accountService.submitTelegramPassword(userId, id, request.password());
     }
 
     @PostMapping("/mattermost")

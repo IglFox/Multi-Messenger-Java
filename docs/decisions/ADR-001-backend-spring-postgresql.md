@@ -26,5 +26,6 @@ Accepted
 
 ## Consequences
 - Включены Virtual Threads (`spring.threads.virtual.enabled=true`) для эффективного сетевого I/O коннекторов.
-- Схема БД версионируется миграциями (`V1__init.sql`, `V2__messenger_schema.sql`), а не автогенерацией Hibernate.
+- Схема БД версионируется миграциями (`V1__init.sql`, `V2__messenger_schema.sql`, `V3__constraints_and_indexes.sql`), а не автогенерацией Hibernate.
+- Нативные библиотеки `tdlight-natives` в `pom.xml` зафиксированы под платформу разработки (`<classifier>windows_amd64</classifier>`), для запуска на Linux/macOS потребуется сменить classifier.
 - На защите необходимо объяснять работу IoC/Reflection, CGLIB-прокси (`@Transactional`), `JOIN FETCH` и пула HikariCP.

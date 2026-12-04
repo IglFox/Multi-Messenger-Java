@@ -7,9 +7,15 @@ services:
       POSTGRES_USER: messenger
       POSTGRES_PASSWORD: messenger
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
+
+  mattermost:
+    image: mattermost/mattermost-preview:latest
+    container_name: messenger-mm
+    ports:
+      - "8065:8065"
 
 volumes:
   pg_data:

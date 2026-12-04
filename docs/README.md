@@ -13,6 +13,9 @@
 - [ADR-001](./decisions/ADR-001-backend-spring-postgresql.md) — Java 21 + Spring Boot + PostgreSQL 16 + Flyway.
 - [ADR-002](./decisions/ADR-002-messenger-integrations.md) — выбор каналов: Telegram (TDLib) + Mattermost + Email.
 - [ADR-003](./decisions/ADR-003-auth-and-realtime.md) — Stateless JWT, `JwtAuthFilter` без двойной регистрации, STOMP и React.
+- [ADR-004](./decisions/ADR-004-websocket-stomp-and-async-connectors.md) — STOMP `ChannelInterceptor`, `/error` в `SecurityConfig` и `IncomingMessageService`.
+- [ADR-005](./decisions/ADR-005-monorepo-frontend-vite-proxy.md) — монорепозиторий (`frontend/`) и Vite-прокси для `/api` и `/ws`.
+- [ADR-006](./decisions/ADR-006-db-idempotency-tx-isolation-and-storage.md) — изоляция сетевого I/O от транзакций БД, идемпотентность и вложения.
 
 ## Диаграммы (запланировано / в работе)
 

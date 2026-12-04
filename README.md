@@ -73,18 +73,17 @@ Multi-Messenger-Java/
 ├── docker-compose.yml             # PostgreSQL 16 для локального запуска
 ├── src/main/
 │   ├── java/ru/net/messenger/
-│   │   ├── config/                # Security, JWT (JwtService, JwtAuthFilter, SecurityConfig)
+│   │   ├── config/                # Security, JWT, WebSocketConfig (STOMP + JWT)
 │   │   ├── domain/                # JPA-сущности (6 таблиц)
 │   │   │   └── enums/             # Перечисления (ProviderType, AccountStatus, ChatType, MessageDirection)
 │   │   ├── repo/                  # Spring Data JPA репозитории
 │   │   ├── dto/                   # DTO для REST с валидацией
-│   │   ├── service/               # UserService, AuthService, AccountService, ChatService, MessageService, CryptoService
-│   │   ├── web/                   # Health, Auth, User, Account, Chat, Message контроллеры
-│   │   ├── connector/             # MessengerConnector, ConnectorRegistry (реализации провайдеров — в разработке)
-│   │   └── web/ws/                # (в разработке) STOMP-контроллеры
+│   │   ├── service/               # UserService, AuthService, AccountService, ChatService, MessageService, FileService, CryptoService, IncomingMessageService, RealtimeEventService
+│   │   ├── web/                   # Health, Auth, User, Account, Chat, Message, File контроллеры
+│   │   └── connector/             # MessengerConnector, AbstractMessengerConnector, ConnectorRegistry, TelegramConnector, MattermostConnector, EmailConnector
 │   └── resources/
-│       ├── application.yml        # Конфигурация Spring, PostgreSQL, Flyway, JWT
-│       └── db/migration/          # Миграции Flyway (V1__init.sql, V2__messenger_schema.sql)
+│       ├── application.yml        # Конфигурация Spring, PostgreSQL, Flyway, JWT, TDLib
+│       └── db/migration/          # Миграции Flyway (V1__init.sql, V2__messenger_schema.sql, V3__constraints_and_indexes.sql)
 ├── frontend/                      # (в разработке) React + Vite + Tailwind CSS
 ├── docs/                          # Документация проекта и материалы для отчёта по ГОСТ
 │   ├── README.md                  # Оглавление документации
@@ -118,8 +117,8 @@ export APP_ENCRYPTION_KEY=your_32byte_aes_key
 ./mvnw spring-boot:run
 ```
 
-Backend стартует на `http://localhost:8080`. Миграции Flyway (`V1__init.sql`, `V2__messenger_schema.sql`) применяются автоматически.
-*(Swagger UI, WebSocket и реализации коннекторов подключаются на следующих этапах; сейчас доступны REST-эндпоинты `/api/health`, `/api/auth/*`, `/api/users`, `/api/accounts/*`, `/api/chats/*`, `/api/messages/*`.)*
+Backend стартует на `http://localhost:8080` (PostgreSQL в Docker слушает порт `5433`, тестовый Mattermost — `http://localhost:8065`). Миграции Flyway (`V1`–`V3`) применяются автоматически.
+*(Swagger UI и фронтенд `frontend/` подключаются на следующих этапах; на бэкенде работают REST API, вложения `/api/files`, WebSocket `/ws`, Telegram, Mattermost и Email.)*
 
 ### 3. Запустить frontend
 

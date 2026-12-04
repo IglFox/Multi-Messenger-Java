@@ -66,6 +66,10 @@ public class Chat {
         return type;
     }
 
+    public void setType(ChatType type) {
+        this.type = type;
+    }
+
     public String getTitle() {
         return title;
     }

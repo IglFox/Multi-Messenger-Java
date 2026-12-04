@@ -62,6 +62,7 @@ public class ChatService {
                     .findByConnectedAccountIdAndExternalChatId(account.getId(), ext.externalChatId())
                     .orElseGet(() -> new Chat(account, ext.externalChatId(), ext.type(), ext.title()));
 
+            chat.setType(ext.type());
             chat.setTitle(ext.title());
             if (ext.lastMessageAt() != null) {
                 chat.setLastMessageAt(ext.lastMessageAt());
