@@ -41,9 +41,6 @@ public class JwtService {
                 .compact();
     }
 
-    /**
-     * Проверяет подпись и срок действия токена. Возвращает payload (Claims) или null при ошибке.
-     */
     public Claims parseValidClaims(String token) {
         try {
             return Jwts.parser()
