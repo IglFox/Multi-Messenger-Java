@@ -19,3 +19,5 @@ services:
 
 volumes:
   pg_data:
+  # Именованный том для хранения вложений (./uploads в контейнере приложения)
+  uploads_data:

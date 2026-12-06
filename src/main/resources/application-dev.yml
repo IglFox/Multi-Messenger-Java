@@ -1,0 +1,18 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/messenger}
+    username: ${SPRING_DATASOURCE_USERNAME:messenger}
+    password: ${SPRING_DATASOURCE_PASSWORD:messenger}
+
+  jpa:
+    # Печатаем SQL-запросы в консоль в dev-профиле, чтобы видеть работу ORM
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:bXVsdGktbWVzc2VuZ2VyLWRldi1qd3Qtc2VjcmV0LWtleS0yNTYtYml0cyE=}
+  encryption:
+    key: ${APP_ENCRYPTION_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}

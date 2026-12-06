@@ -12,19 +12,15 @@ spring:
       max-request-size: 10MB
 
   datasource:
-    url: jdbc:postgresql://localhost:5433/messenger
-    username: messenger
-    password: messenger
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
 
   jpa:
     hibernate:
       # Flyway сам создаёт таблицы, а Hibernate только проверяет соответствие @Entity
       ddl-auto: validate
-    # Печатаем SQL-запросы в консоль, чтобы видеть работу ORM
-    show-sql: true
-    properties:
-      hibernate:
-        format_sql: true
+    show-sql: false
 
   flyway:
     enabled: true
@@ -36,11 +32,11 @@ server:
 app:
   jwt:
     # В проде передаётся через переменную окружения JWT_SECRET (Base64 от >= 32 байт)
-    secret: ${JWT_SECRET:bXVsdGktbWVzc2VuZ2VyLWRldi1qd3Qtc2VjcmV0LWtleS0yNTYtYml0cyE=}
+    secret: ${JWT_SECRET}
     expiration-ms: 86400000 # 24 часа
   encryption:
     # Base64-ключ ровно 32 байта (256 бит) для шифрования токенов/паролей в БД
-    key: ${APP_ENCRYPTION_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+    key: ${APP_ENCRYPTION_KEY}
   telegram:
     # Ключи приложения из https://my.telegram.org (задаются через переменные окружения)
     api-id: ${TELEGRAM_API_ID:0}
