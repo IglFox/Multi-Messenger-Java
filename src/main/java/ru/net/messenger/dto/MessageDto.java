@@ -5,6 +5,7 @@ import ru.net.messenger.domain.enums.MessageDirection;
 import ru.net.messenger.domain.enums.ProviderType;
 
 import java.time.Instant;
+import java.util.List;
 
 public record MessageDto(
         Long id,
@@ -18,9 +19,14 @@ public record MessageDto(
         Instant sentAt,
         String replyToExternalId,
         String threadRootExternalId,
-        String replyPreview
+        String replyPreview,
+        List<AttachmentDto> attachments
 ) {
     public static MessageDto from(Message message) {
+        return from(message, List.of());
+    }
+
+    public static MessageDto from(Message message, List<AttachmentDto> attachments) {
         String sender = message.getSenderMember() != null
                 ? message.getSenderMember().getDisplayName()
                 : null;
@@ -37,7 +43,8 @@ public record MessageDto(
                 message.getSentAt(),
                 message.getReplyToExternalId(),
                 message.getThreadRootExternalId(),
-                message.getReplyPreview()
+                message.getReplyPreview(),
+                attachments != null ? List.copyOf(attachments) : List.of()
         );
     }
 }

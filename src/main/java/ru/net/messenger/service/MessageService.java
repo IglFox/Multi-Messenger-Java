@@ -1,5 +1,6 @@
 package ru.net.messenger.service;
 
+import org.hibernate.Hibernate;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -13,17 +14,22 @@ import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.Message;
 import ru.net.messenger.domain.enums.MessageDirection;
 import ru.net.messenger.domain.enums.ProviderType;
+import ru.net.messenger.dto.AttachmentDto;
 import ru.net.messenger.dto.MessageDto;
 import ru.net.messenger.dto.SendMessageRequest;
+import ru.net.messenger.repo.AttachmentRepository;
 import ru.net.messenger.repo.MessageRepository;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 public class MessageService {
 
     private final MessageRepository messageRepository;
+    private final AttachmentRepository attachmentRepository;
     private final ChatService chatService;
     private final ConnectorRegistry connectorRegistry;
     private final RealtimeEventService realtimeEventService;
@@ -31,12 +37,14 @@ public class MessageService {
 
     public MessageService(
             MessageRepository messageRepository,
+            AttachmentRepository attachmentRepository,
             ChatService chatService,
             ConnectorRegistry connectorRegistry,
             RealtimeEventService realtimeEventService,
             TransactionTemplate transactionTemplate
     ) {
         this.messageRepository = messageRepository;
+        this.attachmentRepository = attachmentRepository;
         this.chatService = chatService;
         this.connectorRegistry = connectorRegistry;
         this.realtimeEventService = realtimeEventService;
@@ -47,10 +55,8 @@ public class MessageService {
     public List<MessageDto> getChatMessages(Long userId, Long chatId, int limit) {
         chatService.getOwnedChat(userId, chatId);
         int safeLimit = Math.clamp(limit, 1, 100);
-        return messageRepository.findRecentByChatId(chatId, PageRequest.of(0, safeLimit))
-                .stream()
-                .map(MessageDto::from)
-                .toList();
+        List<Message> messages = messageRepository.findRecentByChatId(chatId, PageRequest.of(0, safeLimit));
+        return toMessageDtos(messages);
     }
 
     /**
@@ -60,8 +66,8 @@ public class MessageService {
     public MessageDto sendMessage(Long userId, Long chatId, SendMessageRequest request) {
         OutboundTarget target = transactionTemplate.execute(status -> {
             Chat chat = chatService.getOwnedChat(userId, chatId);
-            ConnectedAccount account = chat.getConnectedAccount();
-            account.getUser().getId();
+            ConnectedAccount account = Hibernate.unproxy(chat.getConnectedAccount(), ConnectedAccount.class);
+            Hibernate.initialize(account.getUser());
 
             String replyToExtId = null;
             String threadRootExtId = null;
@@ -101,10 +107,16 @@ public class MessageService {
         );
 
         Instant now = Instant.now();
-        MessageDto dto;
+        PersistedMessage persisted;
         try {
-            dto = transactionTemplate.execute(status -> {
+            persisted = transactionTemplate.execute(status -> {
                 Chat chat = chatService.getOwnedChat(userId, chatId);
+                if (externalId != null && !externalId.isBlank()) {
+                    var existing = messageRepository.findByChatIdAndExternalMessageId(chatId, externalId);
+                    if (existing.isPresent()) {
+                        return new PersistedMessage(toMessageDtoWithAttachments(existing.get()), false);
+                    }
+                }
                 Message msg = new Message(
                         chat,
                         null,
@@ -119,19 +131,26 @@ public class MessageService {
                 msg.setReplyPreview(target.replyPreview());
 
                 Message saved = messageRepository.save(msg);
-                chat.setLastMessageAt(now);
-                return MessageDto.from(saved);
+                if (chat.getLastMessageAt() == null || now.isAfter(chat.getLastMessageAt())) {
+                    chat.setLastMessageAt(now);
+                }
+                return new PersistedMessage(MessageDto.from(saved), true);
             });
         } catch (DataIntegrityViolationException e) {
+            if (externalId == null || externalId.isBlank()) {
+                throw e;
+            }
             // Гонка с WS-эхом: сообщение с этим externalId уже сохранено фоновым потоком
-            dto = transactionTemplate.execute(status -> messageRepository
+            persisted = transactionTemplate.execute(status -> messageRepository
                     .findByChatIdAndExternalMessageId(chatId, externalId)
-                    .map(MessageDto::from)
+                    .map(existing -> new PersistedMessage(toMessageDtoWithAttachments(existing), false))
                     .orElseThrow(() -> e));
         }
 
-        realtimeEventService.notifyNewMessage(userId, dto);
-        return dto;
+        if (persisted.created()) {
+            realtimeEventService.notifyNewMessage(userId, persisted.dto());
+        }
+        return persisted.dto();
     }
 
     public MessageDto forwardMessage(Long userId, Long messageId, Long targetChatId) {
@@ -157,10 +176,35 @@ public class MessageService {
         if (query == null || query.isBlank()) {
             return List.of();
         }
-        return messageRepository.searchByUserId(userId, query.trim(), PageRequest.of(0, 50))
+        List<Message> messages = messageRepository.searchByUserId(userId, query.trim(), PageRequest.of(0, 50));
+        return toMessageDtos(messages);
+    }
+
+    private List<MessageDto> toMessageDtos(List<Message> messages) {
+        if (messages.isEmpty()) {
+            return List.of();
+        }
+        List<Long> ids = messages.stream().map(Message::getId).toList();
+        Map<Long, List<AttachmentDto>> attachmentsByMessageId = attachmentRepository.findAllByMessageIdIn(ids)
                 .stream()
-                .map(MessageDto::from)
+                .collect(Collectors.groupingBy(
+                        a -> a.getMessage().getId(),
+                        Collectors.mapping(AttachmentDto::from, Collectors.toList())
+                ));
+        return messages.stream()
+                .map(m -> MessageDto.from(m, attachmentsByMessageId.getOrDefault(m.getId(), List.of())))
                 .toList();
+    }
+
+    private MessageDto toMessageDtoWithAttachments(Message message) {
+        List<AttachmentDto> attachments = attachmentRepository.findAllByMessageIdIn(List.of(message.getId()))
+                .stream()
+                .map(AttachmentDto::from)
+                .toList();
+        return MessageDto.from(message, attachments);
+    }
+
+    private record PersistedMessage(MessageDto dto, boolean created) {
     }
 
     private record OutboundTarget(

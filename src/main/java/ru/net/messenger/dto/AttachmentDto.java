@@ -6,8 +6,9 @@ public record AttachmentDto(
         Long id,
         Long messageId,
         String fileName,
-        String mimeType,
-        long fileSize
+        String contentType,
+        long sizeBytes,
+        String downloadUrl
 ) {
     public static AttachmentDto from(Attachment attachment) {
         return new AttachmentDto(
@@ -15,7 +16,8 @@ public record AttachmentDto(
                 attachment.getMessage().getId(),
                 attachment.getFileName(),
                 attachment.getMimeType(),
-                attachment.getFileSize()
+                attachment.getFileSize(),
+                "/api/files/" + attachment.getId()
         );
     }
 }
