@@ -14,6 +14,7 @@ Spring Boot (Embedded Tomcat + Virtual Threads Java 21)
    ├── Web / REST Controllers (@RestController, Jackson)
    ├── Services (@Service, TransactionTemplate / @Transactional)
    ├── ConnectorRegistry (Telegram TDLib / Mattermost REST+WS / Email IMAP+SMTP)
+   ├── FileService → Local Storage (./uploads — вложения /api/files)
    └── Spring Data JPA (JDK Proxy) → Hibernate → HikariCP / JDBC → PostgreSQL 16
 ```
 

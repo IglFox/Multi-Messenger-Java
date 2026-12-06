@@ -1,0 +1,50 @@
+@startuml
+title BPMN 2.0: Отправка, приём и синхронизация сообщений (UC-7, UC-9, UC-10)
+
+|Пользователь (Browser)|
+start
+if (Тип операции?) then (Отправка сообщения — UC-10)
+  :Ввести текст, replyTo (опц.)\nи прикрепить файлы;
+  |Backend (MessageService / FileService)|
+  :POST /api/chats/{id}/messages;
+  :Проверить доступ к чату\nи цель ответа (вне долгой TX);
+  |Внешний провайдер (TG / MM / Email)|
+  :Отправить сообщение через\nMessengerConnector.sendMessage();
+  if (Успешно?) then (Нет)
+    :Вернуть 502 Bad Gateway;
+    stop
+  else (Да)
+  endif
+  |PostgreSQL & ./uploads|
+  :Сохранить сообщение в messages\nчерез TransactionTemplate;
+  if (Есть вложения?) then (Да)
+    |Backend (MessageService / FileService)|
+    :POST /api/files (для каждого файла);
+    |PostgreSQL & ./uploads|
+    :Записать файл в ./uploads\n(вне @Transactional);
+    :Сохранить метаданные в attachments\n(при ошибке БД — удалить файл);
+  else (Нет)
+  endif
+  |Backend (MessageService / FileService)|
+  :Отправить STOMP /user/queue/messages\nи вернуть 201 MessageDto;
+elseif (Синхронизация — UC-7) then
+  :Запросить синхронизацию\nPOST /api/accounts/{id}/sync;
+  |Внешний провайдер (TG / MM / Email)|
+  :Загрузить список чатов / тредов\nи последних сообщений;
+  |PostgreSQL & ./uploads|
+  :Идемпотентно обновить chats,\nchat_members и messages;
+else (Входящее событие — UC-9)
+  |Внешний провайдер (TG / MM / Email)|
+  :Событие нового сообщения\n(TDLib update / Mattermost WS);
+  |Backend (MessageService / FileService)|
+  :IncomingMessageService\n(проверка дубликата external_message_id);
+  |PostgreSQL & ./uploads|
+  :Сохранить в messages\nи обновить last_message_at;
+  |Backend (MessageService / FileService)|
+  :Push в STOMP /user/queue/messages;
+endif
+
+|Пользователь (Browser)|
+:Обновить список чатов и ленту\nсообщений в UI;
+stop
+@enduml

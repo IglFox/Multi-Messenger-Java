@@ -47,10 +47,13 @@ User --> UC12
 UC3 --> TG
 UC4 --> MM
 UC5 --> Mail
+UC7 --> TG
+UC7 --> MM
 UC7 --> Mail
 
 TG --> UC9
 MM --> UC9
+UC9 --> User
 
 UC10 --> TG
 UC10 --> MM

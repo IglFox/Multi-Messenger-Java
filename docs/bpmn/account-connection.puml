@@ -1,0 +1,62 @@
+@startuml
+title BPMN 2.0: Подключение внешних аккаунтов (UC-3, UC-4, UC-5)
+
+|Пользователь (Browser)|
+start
+:Выбрать тип провайдера\n(Telegram / Mattermost / Email);
+
+if (Провайдер?) then (Telegram — UC-3)
+  :Ввести номер телефона;
+  |Backend (AccountController / AccountService)|
+  :POST /api/accounts/telegram/start;
+  :Проверить дубликат и создать\nзапись в connected_accounts;
+  |Коннектор (TelegramConnector / TDLib)|
+  :Запустить клиент TDLib\nи отправить номер телефона;
+  :Событие WAITING_CODE\n-> STOMP /user/queue/accounts;
+  |Пользователь (Browser)|
+  :Ввести код подтверждения;
+  |Backend (AccountController / AccountService)|
+  :POST /api/accounts/telegram/{id}/code;
+  |Коннектор (TelegramConnector / TDLib)|
+  if (Требуется 2FA?) then (Да)
+    :Событие WAITING_PASSWORD\n-> STOMP /user/queue/accounts;
+    |Пользователь (Browser)|
+    :Ввести облачный пароль 2FA;
+    |Backend (AccountController / AccountService)|
+    :POST /api/accounts/telegram/{id}/password;
+  else (Нет)
+  endif
+  :Авторизация завершена (ACTIVE);
+elseif (Mattermost — UC-4) then
+  :Ввести serverUrl и accessToken;
+  |Backend (AccountController / AccountService)|
+  :POST /api/accounts/mattermost;
+  |Коннектор (MattermostConnector)|
+  :GET /api/v4/users/me\n(проверка токена и URL);
+  if (Токен валиден?) then (Нет)
+    :Вернуть 400 / 502;
+    stop
+  else (Да)
+    :Запустить WebSocket-подписку;
+  endif
+else (Email — UC-5)
+  :Ввести email, IMAP/SMTP,\nappPassword;
+  |Backend (AccountController / AccountService)|
+  :POST /api/accounts/email;
+  |Коннектор (EmailConnector)|
+  :Проверить подключение IMAP/SMTP;
+  if (Подключение успешно?) then (Нет)
+    :Вернуть 502 Bad Gateway;
+    stop
+  else (Да)
+  endif
+endif
+
+|PostgreSQL / CryptoService|
+:Зашифровать учётные данные\n(AES-256-GCM + AAD);
+:Сохранить connected_accounts\nсо статусом ACTIVE;
+
+|Пользователь (Browser)|
+:Отобразить подключённый аккаунт\n(201 / 200 AccountDto);
+stop
+@enduml

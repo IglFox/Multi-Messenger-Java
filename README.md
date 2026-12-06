@@ -89,7 +89,11 @@ Multi-Messenger-Java/
 │   ├── README.md                  # Оглавление документации
 │   ├── architecture.md            # Архитектура и работа Spring/ORM поверх Java Core
 │   ├── database.md                # Описание 6 таблиц БД и связей
-│   └── use-cases.md               # Участники и 12 бизнес-процессов (UC-1…UC-12)
+│   ├── use-cases.md               # Участники и 12 бизнес-процессов (UC-1…UC-12)
+│   ├── use-case.puml              # PlantUML Use Case диаграмма (12 сценариев)
+│   ├── er.puml                    # PlantUML ER-диаграмма (6 таблиц, V1–V4)
+│   ├── decisions/                 # Архитектурные решения (ADR-001…ADR-008)
+│   └── bpmn/                      # Схемы бизнес-процессов в нотации BPMN 2.0
 ├── курсовая.PDF                   # ТЗ курсового проекта
 └── README.md
 ```
@@ -192,7 +196,7 @@ npm run dev
 
 | Код | Когда |
 |---|---|
-| `400` | Невалидные данные запроса или неверный код/настройки IMAP/SMTP |
+| `400` | Невалидные данные запроса, неподходящее состояние авторизации Telegram или некорректные параметры (токен Mattermost, путь файла, `replyToMessageId`) |
 | `401` | Нет или просрочен JWT-токен |
 | `404` | Аккаунт, чат, сообщение, файл не найден или нет прав доступа |
 | `409` | Конфликт (`username`, `email` или внешний аккаунт уже подключён) |
@@ -251,7 +255,7 @@ Endpoint: `/ws`. Авторизация — заголовок `Authorization: B
 |---|---|
 | Определение области применения | Раздел «О проекте» и введение отчёта |
 | Бизнес-сущности и use cases (≥ 7 БП) | `UC-1`…`UC-12` ([docs/use-cases.md](docs/use-cases.md)), диаграммы в `docs/` |
-| Схема БД (≥ 5 таблиц) | 6 таблиц, `src/main/resources/db/migration/V1__init.sql` и `V2__messenger_schema.sql` |
+| Схема БД (≥ 5 таблиц) | 6 таблиц, миграции Flyway `V1`–`V4` (`src/main/resources/db/migration/V1__init.sql` … `V4__message_replies.sql`) |
 | Веб-интерфейс | `frontend/` (React + Vite + Tailwind CSS) |
 | Описание HTTP-методов (JSON) | Раздел «HTTP API» |
 | Серверная часть на Java (Spring + ORM) | Корень проекта (`pom.xml`, `src/main/java/...`), Spring Boot + JPA |

@@ -1,0 +1,35 @@
+@startuml
+title BPMN 2.0: Межканальная пересылка сообщений (UC-11)
+
+|Пользователь (Browser)|
+start
+:Выбрать сообщение и целевой чат\n(Telegram / Mattermost / Email);
+:POST /api/messages/{id}/forward\n{targetChatId};
+
+|Backend (MessageController / MessageService)|
+:Загрузить исходное сообщение\nи целевой чат пользователя;
+if (Оба объекта найдены и доступны?) then (Нет)
+  :Вернуть 404 Not Found;
+  stop
+else (Да)
+endif
+:Сформировать текст пересылки\n(автор, тема, содержимое);
+
+|Целевой коннектор (TG / MM / Email)|
+:Вызвать MessengerConnector.sendMessage()\nдля целевого аккаунта и чата;
+if (Отправка успешна?) then (Нет)
+  :Вернуть 502 Bad Gateway;
+  stop
+else (Да)
+endif
+
+|PostgreSQL|
+:В TransactionTemplate сохранить\nисходящее сообщение в messages\nи обновить chats.last_message_at;
+
+|Backend (MessageController / MessageService)|
+:Отправить STOMP /user/queue/messages;
+
+|Пользователь (Browser)|
+:Получить 201 MessageDto и отобразить\nпересланное сообщение в целевом чате;
+stop
+@enduml
