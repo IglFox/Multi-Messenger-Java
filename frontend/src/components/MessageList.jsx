@@ -3,6 +3,7 @@ import { Reply, Forward, MessageSquareText } from 'lucide-react';
 import { Avatar } from './ui/avatar.jsx';
 import { Badge } from './ui/badge.jsx';
 import { Tooltip } from './ui/tooltip.jsx';
+import AttachmentList from './AttachmentList.jsx';
 import { cn } from '../lib/utils.js';
 
 function formatDayLabel(iso) {
@@ -78,6 +79,7 @@ export default function MessageList({
   onReply,
   onOpenThread,
   onForward,
+  onAuthError,
   activeThreadId,
 }) {
   const endRef = useRef(null);
@@ -225,6 +227,8 @@ export default function MessageList({
                   <p className="text-[14px] leading-relaxed text-foreground/95 whitespace-pre-wrap break-words">
                     {msg.body}
                   </p>
+
+                  <AttachmentList attachments={msg.attachments} onAuthError={onAuthError} />
 
                   {threadReplies > 0 && (
                     <button

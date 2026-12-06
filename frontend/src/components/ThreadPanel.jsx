@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { X, MessageSquareText } from 'lucide-react';
 import { Avatar } from './ui/avatar.jsx';
 import { Button } from './ui/button.jsx';
+import AttachmentList from './AttachmentList.jsx';
 import MessageComposer from './MessageComposer.jsx';
 import { resolveSenderName, pluralizeReplies } from './MessageList.jsx';
 
@@ -13,7 +14,12 @@ export default function ThreadPanel({
   currentUsername,
   draftBody,
   onDraftChange,
+  draftAttachments,
+  onDraftAttachmentsChange,
+  isSending,
+  sendError,
   onSendReply,
+  onAuthError,
   onClose,
 }) {
   const repliesEndRef = useRef(null);
@@ -76,6 +82,7 @@ export default function ThreadPanel({
             <p className="text-sm text-foreground/95 whitespace-pre-wrap break-words">
               {rootMessage.body}
             </p>
+            <AttachmentList attachments={rootMessage.attachments} onAuthError={onAuthError} />
           </div>
         </div>
 
@@ -107,6 +114,7 @@ export default function ThreadPanel({
                   <p className="text-[13px] text-foreground/90 whitespace-pre-wrap break-words">
                     {reply.body}
                   </p>
+                  <AttachmentList attachments={reply.attachments} onAuthError={onAuthError} />
                 </div>
               </div>
             );
@@ -122,6 +130,10 @@ export default function ThreadPanel({
         onChange={onDraftChange}
         onSubmit={onSendReply}
         placeholder="Ответить в тред..."
+        attachments={draftAttachments}
+        onAttachmentsChange={onDraftAttachmentsChange}
+        isSending={isSending}
+        sendError={sendError}
       />
     </aside>
   );

@@ -26,7 +26,13 @@ export default function App() {
   const [searchResults, setSearchResults] = useState(null);
   const [draftBody, setDraftBody] = useState('');
   const [draftSubject, setDraftSubject] = useState('');
+  const [draftAttachments, setDraftAttachments] = useState([]);
+  const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState('');
   const [threadDraftBody, setThreadDraftBody] = useState('');
+  const [threadDraftAttachments, setThreadDraftAttachments] = useState([]);
+  const [isThreadSending, setIsThreadSending] = useState(false);
+  const [threadSendError, setThreadSendError] = useState('');
   const [showAccounts, setShowAccounts] = useState(false);
   const [forwardingMsg, setForwardingMsg] = useState(null);
   const [replyingTo, setReplyingTo] = useState(null);
@@ -63,7 +69,13 @@ export default function App() {
     setSearchResults(null);
     setDraftBody('');
     setDraftSubject('');
+    setDraftAttachments([]);
+    setIsSending(false);
+    setSendError('');
     setThreadDraftBody('');
+    setThreadDraftAttachments([]);
+    setIsThreadSending(false);
+    setThreadSendError('');
     setReplyingTo(null);
     setActiveThread(null);
     setShowAccounts(false);
@@ -132,7 +144,11 @@ export default function App() {
   useEffect(() => {
     setReplyingTo(null);
     setActiveThread(null);
+    setDraftAttachments([]);
+    setSendError('');
     setThreadDraftBody('');
+    setThreadDraftAttachments([]);
+    setThreadSendError('');
     setDraftSubject('');
     if (!selectedChat) {
       setMessages([]);
@@ -170,10 +186,46 @@ export default function App() {
     }
   }
 
+  async function sendMessageWithAttachments({ chatId, body, subject, replyToMessageId, files }) {
+    const sent = await api.sendMessage(chatId, {
+      body,
+      subject,
+      replyToMessageId,
+    });
+
+    const uploaded = [];
+    let uploadErrMessage = '';
+    for (const file of files) {
+      try {
+        const att = await api.uploadFile(sent.id, file);
+        uploaded.push(att);
+      } catch (err) {
+        if (err?.status === 401) throw err;
+        if (!uploadErrMessage) {
+          uploadErrMessage = `Сообщение отправлено, но не удалось загрузить ${file.name}: ${err?.message || 'ошибка загрузки'}`;
+        }
+      }
+    }
+
+    const enriched = uploaded.length > 0
+      ? { ...sent, attachments: [...(sent.attachments || []), ...uploaded] }
+      : sent;
+
+    setMessages((prev) =>
+      prev.some((m) => m.id === enriched.id)
+        ? prev.map((m) => (m.id === enriched.id ? enriched : m))
+        : [...prev, enriched]
+    );
+
+    return uploadErrMessage;
+  }
+
   async function handleSend(e) {
     e.preventDefault();
-    if (!selectedChat || !draftBody.trim()) return;
+    if (!selectedChat || !draftBody.trim() || isSending) return;
     setError('');
+    setSendError('');
+    setIsSending(true);
     try {
       const body = draftBody.trim();
       const subject =
@@ -181,37 +233,61 @@ export default function App() {
           ? draftSubject.trim() || replyingTo?.subject || null
           : null;
       const replyToMessageId = replyingTo?.id ?? null;
-      const sent = await api.sendMessage(selectedChat.id, {
+      const uploadErr = await sendMessageWithAttachments({
+        chatId: selectedChat.id,
         body,
         subject,
         replyToMessageId,
+        files: draftAttachments,
       });
       setDraftBody('');
       setDraftSubject('');
+      setDraftAttachments([]);
       setReplyingTo(null);
-      setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
+      if (uploadErr) {
+        setSendError(uploadErr);
+      }
     } catch (err) {
-      handleApiError(err);
+      if (err?.status === 401) {
+        handleLogout();
+      } else {
+        setSendError(err?.message || 'Ошибка отправки сообщения');
+      }
+    } finally {
+      setIsSending(false);
     }
   }
 
   async function handleThreadSend(e) {
     e.preventDefault();
-    if (!selectedChat || !activeThread || !threadDraftBody.trim()) return;
+    if (!selectedChat || !activeThread || !threadDraftBody.trim() || isThreadSending) return;
     setError('');
+    setThreadSendError('');
+    setIsThreadSending(true);
     try {
       const body = threadDraftBody.trim();
       const subject =
         selectedChat.type === 'EMAIL_THREAD' ? activeThread.subject || null : null;
-      const sent = await api.sendMessage(selectedChat.id, {
+      const uploadErr = await sendMessageWithAttachments({
+        chatId: selectedChat.id,
         body,
         subject,
         replyToMessageId: activeThread.id,
+        files: threadDraftAttachments,
       });
       setThreadDraftBody('');
-      setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
+      setThreadDraftAttachments([]);
+      if (uploadErr) {
+        setThreadSendError(uploadErr);
+      }
     } catch (err) {
-      handleApiError(err);
+      if (err?.status === 401) {
+        handleLogout();
+      } else {
+        setThreadSendError(err?.message || 'Ошибка отправки ответа');
+      }
+    } finally {
+      setIsThreadSending(false);
     }
   }
 
@@ -328,6 +404,7 @@ export default function App() {
                   onReply={setReplyingTo}
                   onOpenThread={setActiveThread}
                   onForward={setForwardingMsg}
+                  onAuthError={handleLogout}
                   activeThreadId={activeThread?.id}
                 />
 
@@ -351,6 +428,10 @@ export default function App() {
                   showSubject={selectedChat.type === 'EMAIL_THREAD'}
                   subject={draftSubject}
                   onSubjectChange={setDraftSubject}
+                  attachments={draftAttachments}
+                  onAttachmentsChange={setDraftAttachments}
+                  isSending={isSending}
+                  sendError={sendError}
                 />
               </>
             ) : (
@@ -384,7 +465,12 @@ export default function App() {
             currentUsername={auth.user.username}
             draftBody={threadDraftBody}
             onDraftChange={setThreadDraftBody}
+            draftAttachments={threadDraftAttachments}
+            onDraftAttachmentsChange={setThreadDraftAttachments}
+            isSending={isThreadSending}
+            sendError={threadSendError}
             onSendReply={handleThreadSend}
+            onAuthError={handleLogout}
             onClose={() => setActiveThread(null)}
           />
         </div>

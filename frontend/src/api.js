@@ -51,6 +51,10 @@ async function request(path, options = {}) {
   return data;
 }
 
+export function getFileDownloadUrl(id) {
+  return `/api/files/${id}`;
+}
+
 export const api = {
   register: (payload) => request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   login: (payload) => request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
@@ -65,6 +69,42 @@ export const api = {
   listChats: (provider) => request(provider ? `/api/chats?provider=${provider}` : '/api/chats'),
   getMessages: (chatId, limit = 50) => request(`/api/chats/${chatId}/messages?limit=${limit}`),
   sendMessage: (chatId, payload) => request(`/api/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
+  uploadFile: (messageId, file) => {
+    const formData = new FormData();
+    formData.append('messageId', String(messageId));
+    formData.append('file', file);
+    return request('/api/files', { method: 'POST', body: formData });
+  },
+  downloadFile: async (idOrUrl, fileName) => {
+    const url =
+      typeof idOrUrl === 'string' && idOrUrl.startsWith('/')
+        ? idOrUrl
+        : getFileDownloadUrl(idOrUrl);
+    const token = localStorage.getItem(TOKEN_KEY);
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const res = await fetch(url, { headers });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const data = await res.json();
+        msg = data?.message || data?.error || msg;
+      } catch {
+        // ignore non-JSON error response
+      }
+      const err = new Error(msg);
+      err.status = res.status;
+      throw err;
+    }
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = fileName || 'attachment';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(objectUrl);
+  },
   forwardMessage: (messageId, targetChatId) => request(`/api/messages/${messageId}/forward`, { method: 'POST', body: JSON.stringify({ targetChatId }) }),
   searchMessages: (q) => request(`/api/messages/search?q=${encodeURIComponent(q)}`),
 };
