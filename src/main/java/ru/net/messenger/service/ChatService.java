@@ -82,10 +82,8 @@ public class ChatService {
 
         MessengerConnector connector = connectorRegistry.getRequired(account.getProvider());
         List<ExternalChat> externalChats = connector.syncChats(account);
-        Map<String, List<ExternalMessage>> messagesByChat = new LinkedHashMap<>();
-        for (ExternalChat ext : externalChats) {
-            messagesByChat.put(ext.externalChatId(), connector.fetchMessages(account, ext.externalChatId(), 20));
-        }
+        List<String> chatIds = externalChats.stream().map(ExternalChat::externalChatId).toList();
+        Map<String, List<ExternalMessage>> messagesByChat = connector.fetchMessagesForChats(account, chatIds, 20);
 
         for (ExternalChat ext : externalChats) {
             Chat savedChat = upsertChat(account, ext);

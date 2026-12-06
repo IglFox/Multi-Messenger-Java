@@ -91,8 +91,8 @@ export default function AccountsModal({ open, accounts, onClose, onChanged }) {
                       }
                       title="Синхронизировать чаты"
                     >
-                      <RefreshCw className="h-3 w-3" />
-                      Sync
+                      <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} />
+                      {busy ? 'Sync...' : 'Sync'}
                     </Button>
                     <Button
                       variant="ghost"

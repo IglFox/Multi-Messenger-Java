@@ -175,7 +175,13 @@ public class IncomingMessageService {
         if (text == null || text.isBlank()) {
             return null;
         }
-        String singleLine = text.replaceAll("\\s+", " ").trim();
+        String stripped = text
+                .replaceAll("(?is)<(style|script)[^>]*>.*?</\\1>", " ")
+                .replaceAll("<[^>]+>", " ");
+        String singleLine = stripped.replaceAll("\\s+", " ").trim();
+        if (singleLine.isEmpty()) {
+            return null;
+        }
         return singleLine.length() > 120 ? singleLine.substring(0, 117) + "..." : singleLine;
     }
 

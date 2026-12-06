@@ -17,6 +17,8 @@ import jakarta.mail.Transport;
 import jakarta.mail.UIDFolder;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -33,9 +35,12 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Коннектор личных почтовых ящиков на базе Jakarta Mail (IMAP для чтения, SMTP для отправки).
@@ -44,6 +49,7 @@ import java.util.regex.Pattern;
 @Component
 public class EmailConnector extends AbstractMessengerConnector {
 
+    private static final Logger log = LoggerFactory.getLogger(EmailConnector.class);
     private static final int CONNECT_TIMEOUT_MS = 10_000;
     private static final List<String> SENT_FOLDER_CANDIDATES = List.of(
             "Sent",
@@ -53,15 +59,10 @@ public class EmailConnector extends AbstractMessengerConnector {
             "INBOX.Sent",
             "Отправленные"
     );
-    private static final Pattern STYLE_SCRIPT_PATTERN = Pattern.compile(
-            "<(style|script)[^>]*>.*?</\\1>",
+    private static final Pattern SCRIPT_TAG_PATTERN = Pattern.compile(
+            "<script[^>]*>.*?</script>",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
-    private static final Pattern BLOCK_BREAK_PATTERN = Pattern.compile(
-            "<(?:br\\s*/?|/p|/div|/tr|/li|/h[1-6])>",
-            Pattern.CASE_INSENSITIVE
-    );
-    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[^>]+>");
     private static final Pattern MULTI_NEWLINE_PATTERN = Pattern.compile("\\n{3,}");
 
     public EmailConnector(CryptoService cryptoService, ObjectMapper objectMapper) {
@@ -134,23 +135,55 @@ public class EmailConnector extends AbstractMessengerConnector {
 
     @Override
     public List<ExternalMessage> fetchMessages(ConnectedAccount account, String externalChatId, int limit) {
-        if (limit <= 0) {
+        if (limit <= 0 || externalChatId == null || externalChatId.isBlank()) {
             return List.of();
         }
-        EmailCredentials creds = readCredentials(account, EmailCredentials.class);
-        try (Store store = connectImap(creds)) {
-            Map<String, ExternalMessage> collected = new LinkedHashMap<>();
+        return fetchMessagesForChats(account, List.of(externalChatId), limit)
+                .getOrDefault(externalChatId, List.of());
+    }
 
+    @Override
+    public Map<String, List<ExternalMessage>> fetchMessagesForChats(
+            ConnectedAccount account,
+            List<String> externalChatIds,
+            int limitPerChat
+    ) {
+        Map<String, List<ExternalMessage>> result = new LinkedHashMap<>();
+        if (limitPerChat <= 0 || externalChatIds == null || externalChatIds.isEmpty()) {
+            return result;
+        }
+
+        Map<String, String> lowerToOriginal = new LinkedHashMap<>();
+        Map<String, Map<String, ExternalMessage>> collectedByChat = new LinkedHashMap<>();
+        for (String chatId : externalChatIds) {
+            if (chatId != null && !chatId.isBlank()) {
+                String lower = chatId.toLowerCase(Locale.ROOT);
+                lowerToOriginal.putIfAbsent(lower, chatId);
+                collectedByChat.putIfAbsent(lower, new LinkedHashMap<>());
+            }
+        }
+        if (lowerToOriginal.isEmpty()) {
+            return result;
+        }
+
+        EmailCredentials creds = readCredentials(account, EmailCredentials.class);
+        log.info("Email fetchMessagesForChats started for {} ({} chats)", creds.email(), lowerToOriginal.size());
+        try (Store store = connectImap(creds)) {
             try (Folder inbox = store.getFolder("INBOX")) {
-                collectFolderMessages(inbox, creds, externalChatId, false, collected);
+                collectFolderMessages(inbox, creds, lowerToOriginal.keySet(), false, collectedByChat);
             }
 
-            collectSentMessagesSafe(store, creds, externalChatId, collected);
+            collectSentMessagesSafe(store, creds, lowerToOriginal.keySet(), collectedByChat);
+            log.info("Email fetchMessagesForChats finished for {}", creds.email());
 
-            return collected.values().stream()
-                    .sorted(Comparator.comparing(ExternalMessage::sentAt).reversed())
-                    .limit(limit)
-                    .toList();
+            for (Map.Entry<String, String> entry : lowerToOriginal.entrySet()) {
+                List<ExternalMessage> sorted = collectedByChat.get(entry.getKey()).values().stream()
+                        .sorted(Comparator.comparing(ExternalMessage::sentAt).reversed())
+                        .limit(limitPerChat)
+                        .toList();
+                result.put(entry.getValue(), sorted);
+            }
+            return result;
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
@@ -161,12 +194,12 @@ public class EmailConnector extends AbstractMessengerConnector {
     private void collectSentMessagesSafe(
             Store store,
             EmailCredentials creds,
-            String externalChatId,
-            Map<String, ExternalMessage> collected
+            Set<String> targetChatsLower,
+            Map<String, Map<String, ExternalMessage>> collectedByChat
     ) {
         try (Folder sent = findSentFolder(store)) {
             if (sent != null) {
-                collectFolderMessages(sent, creds, externalChatId, true, collected);
+                collectFolderMessages(sent, creds, targetChatsLower, true, collectedByChat);
             }
         } catch (Exception ignored) {
             // Sent folder is optional and may not exist or be readable on all IMAP providers
@@ -186,9 +219,9 @@ public class EmailConnector extends AbstractMessengerConnector {
     private void collectFolderMessages(
             Folder folder,
             EmailCredentials creds,
-            String externalChatId,
+            Set<String> targetChatsLower,
             boolean outgoingFolder,
-            Map<String, ExternalMessage> collected
+            Map<String, Map<String, ExternalMessage>> collectedByChat
     ) throws MessagingException {
         folder.open(Folder.READ_ONLY);
         int total = folder.getMessageCount();
@@ -196,7 +229,8 @@ public class EmailConnector extends AbstractMessengerConnector {
             return;
         }
 
-        int start = Math.max(1, total - 49);
+        int window = outgoingFolder ? 15 : 25;
+        int start = Math.max(1, total - (window - 1));
         Message[] messages = folder.getMessages(start, total);
         FetchProfile fp = new FetchProfile();
         fp.add(FetchProfile.Item.ENVELOPE);
@@ -211,14 +245,21 @@ public class EmailConnector extends AbstractMessengerConnector {
         for (int i = messages.length - 1; i >= 0; i--) {
             Message msg = messages[i];
             InternetAddress sender = extractFirstAddress(msg.getFrom());
+            List<String> matchedChats;
             if (outgoingFolder) {
-                if (!hasRecipient(msg, externalChatId)) {
+                matchedChats = findMatchedRecipients(msg, targetChatsLower);
+                if (matchedChats.isEmpty()) {
                     continue;
                 }
             } else {
-                if (sender == null || !externalChatId.equalsIgnoreCase(sender.getAddress())) {
+                if (sender == null || sender.getAddress() == null) {
                     continue;
                 }
+                String senderLower = sender.getAddress().toLowerCase(Locale.ROOT);
+                if (!targetChatsLower.contains(senderLower)) {
+                    continue;
+                }
+                matchedChats = List.of(senderLower);
             }
 
             String extId = resolveExternalMessageId(folder, msg);
@@ -232,33 +273,46 @@ public class EmailConnector extends AbstractMessengerConnector {
                     ? creds.email()
                     : sender.getAddress();
             String senderName = sender != null ? sender.getPersonal() : null;
+            String body = extractText(msg);
+            String subject = msg.getSubject();
 
-            collected.putIfAbsent(extId, new ExternalMessage(
+            ExternalMessage extMsg = new ExternalMessage(
                     extId,
                     senderId,
                     senderName,
-                    msg.getSubject(),
-                    extractText(msg),
+                    subject,
+                    body,
                     outgoingFolder ? MessageDirection.OUTGOING : MessageDirection.INCOMING,
                     sentAt,
                     replyToExtId,
                     null,
                     null
-            ));
+            );
+
+            for (String chatLower : matchedChats) {
+                Map<String, ExternalMessage> chatMap = collectedByChat.get(chatLower);
+                if (chatMap != null) {
+                    chatMap.putIfAbsent(extId, extMsg);
+                }
+            }
         }
     }
 
-    private boolean hasRecipient(Message msg, String externalChatId) throws MessagingException {
+    private List<String> findMatchedRecipients(Message msg, Set<String> targetChatsLower) throws MessagingException {
         Address[] recipients = msg.getAllRecipients();
         if (recipients == null) {
-            return false;
+            return List.of();
         }
+        List<String> matched = new ArrayList<>();
         for (Address addr : recipients) {
-            if (addr instanceof InternetAddress ia && externalChatId.equalsIgnoreCase(ia.getAddress())) {
-                return true;
+            if (addr instanceof InternetAddress ia && ia.getAddress() != null) {
+                String lower = ia.getAddress().toLowerCase(Locale.ROOT);
+                if (targetChatsLower.contains(lower) && !matched.contains(lower)) {
+                    matched.add(lower);
+                }
             }
         }
-        return false;
+        return matched;
     }
 
     private String resolveExternalMessageId(Folder folder, Message msg) throws MessagingException {
@@ -340,6 +394,8 @@ public class EmailConnector extends AbstractMessengerConnector {
         props.put("mail.imaps.port", String.valueOf(creds.imapPort()));
         props.put("mail.imaps.connectiontimeout", String.valueOf(CONNECT_TIMEOUT_MS));
         props.put("mail.imaps.timeout", String.valueOf(CONNECT_TIMEOUT_MS));
+        props.put("mail.imaps.writetimeout", String.valueOf(CONNECT_TIMEOUT_MS));
+        props.put("mail.imaps.fetchsize", "1048576");
         props.put("mail.imaps.ssl.checkserveridentity", "true");
 
         Session session = Session.getInstance(props);
@@ -432,11 +488,11 @@ public class EmailConnector extends AbstractMessengerConnector {
         try {
             ExtractedBody acc = new ExtractedBody();
             extractContent(msg, acc);
-            if (acc.plainText != null && !acc.plainText.isBlank()) {
-                return acc.plainText.trim();
-            }
             if (acc.htmlText != null && !acc.htmlText.isBlank()) {
-                return stripHtml(acc.htmlText);
+                return sanitizeEmailHtml(acc.htmlText);
+            }
+            if (acc.plainText != null && !acc.plainText.isBlank()) {
+                return cleanPlainText(acc.plainText);
             }
         } catch (Exception ignored) {
         }
@@ -464,23 +520,24 @@ public class EmailConnector extends AbstractMessengerConnector {
             for (int i = 0; i < mp.getCount(); i++) {
                 BodyPart bodyPart = mp.getBodyPart(i);
                 extractContent(bodyPart, acc);
-                if (acc.plainText != null && !acc.plainText.isBlank()) {
+                if (acc.htmlText != null && !acc.htmlText.isBlank()
+                        && acc.plainText != null && !acc.plainText.isBlank()) {
                     return;
                 }
             }
         }
     }
 
-    private String stripHtml(String html) {
-        String text = STYLE_SCRIPT_PATTERN.matcher(html).replaceAll("");
-        text = BLOCK_BREAK_PATTERN.matcher(text).replaceAll("\n");
-        text = HTML_TAG_PATTERN.matcher(text).replaceAll("");
-        text = text.replace("&nbsp;", " ")
-                .replace("&amp;", "&")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&#39;", "'");
+    private String sanitizeEmailHtml(String html) {
+        return SCRIPT_TAG_PATTERN.matcher(html).replaceAll("").trim();
+    }
+
+    private String cleanPlainText(String raw) {
+        String text = raw.replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .replaceAll("[\\u200B-\\u200D\\uFEFF\\u00AD]", "")
+                .replace('\u00A0', ' ')
+                .replaceAll("(?m)^[ \\t]+|[ \\t]+$", "");
         return MULTI_NEWLINE_PATTERN.matcher(text).replaceAll("\n\n").trim();
     }
 

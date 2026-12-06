@@ -6,7 +6,9 @@ import ru.net.messenger.domain.enums.MessageDirection;
 import ru.net.messenger.domain.enums.ProviderType;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Единый контракт для подключения внешнего мессенджера или почтового клиента.
@@ -43,6 +45,21 @@ public interface MessengerConnector {
      */
     default List<ExternalMessage> fetchMessages(ConnectedAccount account, String externalChatId, int limit) {
         return List.of();
+    }
+
+    /**
+     * Пакетная загрузка сообщений для списка чатов (по умолчанию опрашивает каждый чат по очереди).
+     */
+    default Map<String, List<ExternalMessage>> fetchMessagesForChats(
+            ConnectedAccount account,
+            List<String> externalChatIds,
+            int limitPerChat
+    ) {
+        Map<String, List<ExternalMessage>> result = new LinkedHashMap<>();
+        for (String chatId : externalChatIds) {
+            result.put(chatId, fetchMessages(account, chatId, limitPerChat));
+        }
+        return result;
     }
 
     /**

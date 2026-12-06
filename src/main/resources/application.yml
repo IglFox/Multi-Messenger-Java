@@ -44,3 +44,7 @@ app:
     sessions-dir: ./tdlib-sessions
   storage:
     uploads-dir: ./uploads
+
+logging:
+  level:
+    it.tdlight: WARN

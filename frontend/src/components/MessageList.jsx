@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Reply, Forward, MessageSquareText } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Forward, Mail, MessageSquareText, Reply } from 'lucide-react';
 import { Avatar } from './ui/avatar.jsx';
 import { Badge } from './ui/badge.jsx';
 import { Tooltip } from './ui/tooltip.jsx';
@@ -83,6 +83,29 @@ export default function MessageList({
   activeThreadId,
 }) {
   const endRef = useRef(null);
+  const [expandedEmails, setExpandedEmails] = useState({});
+  const [emailHeights, setEmailHeights] = useState({});
+
+  const toggleEmailExpand = (id) => {
+    setExpandedEmails((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const isHtmlBody = (text) =>
+    Boolean(text && /<\s*(?:!doctype|html|head|body|table|div|p|span|a|img|br|style)\b/i.test(text));
+
+  const wrapEmailHtml = (html) => `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<base target="_blank" />
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; color: #111827; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; line-height: 1.5; overflow-x: hidden; }
+  img { max-width: 100%; height: auto; }
+  table { max-width: 100% !important; }
+</style>
+</head>
+<body>${html}</body>
+</html>`;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -218,15 +241,119 @@ export default function MessageList({
                     </div>
                   )}
 
-                  {msg.subject && (
-                    <div className="mb-1 inline-block rounded bg-amber-500/12 border border-amber-500/25 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
-                      {msg.subject}
-                    </div>
-                  )}
+                  {msg.provider === 'EMAIL' ? (
+                    <div className="mt-1 rounded-lg border border-border bg-card/80 px-3.5 py-2.5 shadow-2xs">
+                      {msg.subject && (
+                        <div className="flex items-center gap-1.5 pb-2 mb-2 border-b border-border/70 text-[13px] font-semibold text-foreground">
+                          <Mail className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                          <span className="truncate">{msg.subject}</span>
+                        </div>
+                      )}
+                      {(() => {
+                        const bodyText = msg.body || '';
+                        const expanded = Boolean(expandedEmails[msg.id]);
 
-                  <p className="text-[14px] leading-relaxed text-foreground/95 whitespace-pre-wrap break-words">
-                    {msg.body}
-                  </p>
+                        if (isHtmlBody(bodyText)) {
+                          const measured = emailHeights[msg.id] || 240;
+                          const isTall = measured > 420;
+                          const displayHeight = expanded ? measured : Math.min(measured, 420);
+                          return (
+                            <>
+                              <div className="overflow-hidden rounded-md border border-border/60 bg-white">
+                                <iframe
+                                  title={msg.subject || `Email ${msg.id}`}
+                                  sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                                  srcDoc={wrapEmailHtml(bodyText)}
+                                  style={{ height: `${displayHeight}px` }}
+                                  className="w-full border-0 block"
+                                  onLoad={(e) => {
+                                    try {
+                                      const doc = e.currentTarget.contentDocument;
+                                      const h = Math.max(
+                                        doc?.body?.scrollHeight || 0,
+                                        doc?.documentElement?.scrollHeight || 0
+                                      );
+                                      if (h > 40) {
+                                        setEmailHeights((prev) =>
+                                          prev[msg.id] === h ? prev : { ...prev, [msg.id]: h }
+                                        );
+                                      }
+                                    } catch {
+                                      // ignore cross-origin access errors
+                                    }
+                                  }}
+                                />
+                              </div>
+                              {isTall && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleEmailExpand(msg.id)}
+                                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline cursor-pointer"
+                                >
+                                  {expanded ? (
+                                    <>
+                                      <ChevronUp className="h-3.5 w-3.5" />
+                                      Свернуть письмо
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                      Показать полностью
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                            </>
+                          );
+                        }
+
+                        const isLong = bodyText.length > 550 || bodyText.split('\n').length > 10;
+                        return (
+                          <>
+                            <p
+                              className={cn(
+                                'text-[13.5px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words [overflow-wrap:anywhere]',
+                                isLong && !expanded && 'line-clamp-8'
+                              )}
+                            >
+                              {bodyText || '(пустое письмо)'}
+                            </p>
+                            {isLong && (
+                              <button
+                                type="button"
+                                onClick={() => toggleEmailExpand(msg.id)}
+                                className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline cursor-pointer"
+                              >
+                                {expanded ? (
+                                  <>
+                                    <ChevronUp className="h-3.5 w-3.5" />
+                                    Свернуть письмо
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                    Показать полностью
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
+                  ) : (
+                    <>
+                      {msg.subject && (
+                        <div className="mb-1 inline-block rounded bg-amber-500/12 border border-amber-500/25 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                          {msg.subject}
+                        </div>
+                      )}
+
+                      <p className="text-[14px] leading-relaxed text-foreground/95 whitespace-pre-wrap break-words">
+                        {msg.body}
+                      </p>
+                    </>
+                  )}
 
                   <AttachmentList attachments={msg.attachments} onAuthError={onAuthError} />
 
