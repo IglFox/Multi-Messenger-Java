@@ -85,7 +85,7 @@ export function Avatar({ name = '?', src = null, status = null, size = 'md', cla
           ? 'h-9 w-9 text-sm'
           : 'h-8 w-8 text-xs';
 
-  const dotSizeClass = size === 'xs' || size === 'sm' ? 'h-2 w-2' : 'h-2.5 w-2.5';
+  const dotSizeClass = size === 'xs' ? 'h-1.5 w-1.5 ring-1' : size === 'sm' ? 'h-2 w-2 ring-2' : 'h-2.5 w-2.5 ring-2';
   const dotColor = status ? STATUS_DOT_CLASS[status] : null;
 
   return (
@@ -110,7 +110,7 @@ export function Avatar({ name = '?', src = null, status = null, size = 'md', cla
       {dotColor && (
         <span
           className={cn(
-            'absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-background',
+            'absolute bottom-0 right-0 rounded-full ring-card',
             dotSizeClass,
             dotColor
           )}

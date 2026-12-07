@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import ru.net.messenger.connector.AbstractMessengerConnector;
 import ru.net.messenger.connector.ConnectorNetworkGuard;
@@ -69,6 +70,7 @@ public class MattermostConnector extends AbstractMessengerConnector {
     private final FileService fileService;
     private final ChatRepository chatRepository;
     private final RealtimeEventService realtimeEventService;
+    private final TransactionTemplate transactionTemplate;
     private final Map<Long, WebSocket> activeSockets = new ConcurrentHashMap<>();
     private final Map<Long, String> accountUserIds = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CachedMmUser> userNameCache = new ConcurrentHashMap<>();
@@ -80,13 +82,15 @@ public class MattermostConnector extends AbstractMessengerConnector {
             ApplicationEventPublisher eventPublisher,
             FileService fileService,
             ChatRepository chatRepository,
-            RealtimeEventService realtimeEventService
+            RealtimeEventService realtimeEventService,
+            TransactionTemplate transactionTemplate
     ) {
         super(cryptoService, objectMapper);
         this.eventPublisher = eventPublisher;
         this.fileService = fileService;
         this.chatRepository = chatRepository;
         this.realtimeEventService = realtimeEventService;
+        this.transactionTemplate = transactionTemplate;
     }
 
     @Override
@@ -483,16 +487,24 @@ public class MattermostConnector extends AbstractMessengerConnector {
             return;
         }
         PresenceStatus status = mapMattermostStatus(data.path("status").asText(""));
-        chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, channelId).ifPresent(chat -> {
-            chat.setPresenceStatus(status);
-            chatRepository.save(chat);
+        final String targetChannelId = channelId;
+        var updated = transactionTemplate.execute(tx ->
+                chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, targetChannelId)
+                        .map(chat -> {
+                            chat.setPresenceStatus(status);
+                            chatRepository.save(chat);
+                            return new Object[]{chat.getId(), chat.getConnectedAccount().getUser().getId(), chat.getLastSeenAt()};
+                        })
+                        .orElse(null)
+        );
+        if (updated != null) {
             realtimeEventService.notifyPresence(
-                    chat.getConnectedAccount().getUser().getId(),
-                    chat.getId(),
+                    (Long) updated[1],
+                    (Long) updated[0],
                     status,
-                    chat.getLastSeenAt()
+                    (Instant) updated[2]
             );
-        });
+        }
     }
 
     private String extractDmPeerId(String channelName, String myMmId) {
