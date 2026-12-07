@@ -7,7 +7,7 @@ Accepted
 2026-12-04
 
 ## Context
-По результатам аудита кода и документации ([2026-12-04_DRIFT_REPORT.md](../../2026-12-04_DRIFT_REPORT.md), [consolidated_review_report.md](../../consolidated_review_report.md)) выявлены следующие риски и пробелы:
+По результатам аудита кода и документации ([2026-12-04_DRIFT_REPORT.md](../reports/2026-12-04_DRIFT_REPORT.md), [consolidated_review_report.md](../reports/consolidated_review_report.md)) выявлены следующие риски и пробелы:
 1. `@Transactional` в `MessageService.sendMessage()` удерживал соединение HikariCP открытым на время сетевых вызовов к Telegram/Mattermost/SMTP.
 2. Проверка дублей входящих сообщений только в Java (`findByChatIdAndExternalMessageId`) уязвима к гонкам при параллельных обновлениях.
 3. Отсутствовали `EmailConnector`, загрузка/скачивание вложений (`attachments`) и проверка IMAP при подключении почты.

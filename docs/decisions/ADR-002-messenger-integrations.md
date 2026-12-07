@@ -29,5 +29,5 @@ Accepted
 
 ## Consequences
 - `ProviderType` включает `TELEGRAM`, `MATTERMOST`, `EMAIL`.
-- Устаревший [uml_diagram.png](../../uml_diagram.png) с Discord API подлежит замене на актуальную диаграмму в `docs/`.
+- Устаревший [uml_diagram.png](../assets/uml_diagram.png) с Discord API подлежит замене на актуальную диаграмму в `docs/`.
 - Учётные данные (пароли приложений Email, токены Mattermost) должны храниться в БД в зашифрованном виде (AES-256-GCM).

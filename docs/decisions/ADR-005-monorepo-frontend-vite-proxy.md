@@ -7,7 +7,7 @@ Accepted
 2026-12-04
 
 ## Context
-Необходимо разработать веб-интерфейс на React + Vite + Tailwind CSS для работы с REST API и WebSocket (STOMP) Spring Boot бэкенда. По требованиям [курсовая.PDF](../../курсовая.PDF) весь код проекта должен находиться в Git.
+Необходимо разработать веб-интерфейс на React + Vite + Tailwind CSS для работы с REST API и WebSocket (STOMP) Spring Boot бэкенда. По требованиям [курсовая.PDF](../assets/курсовая.PDF) весь код проекта должен находиться в Git.
 
 ## Decision
 Разместить фронтенд в подпапке `frontend/` того же Git-репозитория (монорепозиторий), а в `frontend/vite.config.js` настроить dev-прокси для `/api` и `/ws` на `http://localhost:8080`.

@@ -7,7 +7,7 @@ Accepted
 2026-12-04
 
 ## Context
-Курсовой проект «Мультимессенджер-агрегатор» требует серверную часть на Java, не менее 5 таблиц в БД, понимание работы фреймворка и ORM поверх Java Core ([курсовая.PDF](../../курсовая.PDF)). Первоначальный прототип использовал Java 26, голый JDBC (`DatabaseHelper`) и MySQL.
+Курсовой проект «Мультимессенджер-агрегатор» требует серверную часть на Java, не менее 5 таблиц в БД, понимание работы фреймворка и ORM поверх Java Core ([курсовая.PDF](../assets/курсовая.PDF)). Первоначальный прототип использовал Java 26, голый JDBC (`DatabaseHelper`) и MySQL.
 
 ## Decision
 Использовать **Java 21 LTS**, **Spring Boot 3.4.3**, **Spring Data JPA (Hibernate)**, **PostgreSQL 16** (в Docker Compose) и **Flyway** (`ddl-auto: validate`).

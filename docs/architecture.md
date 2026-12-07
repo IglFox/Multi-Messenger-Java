@@ -21,7 +21,7 @@ Spring Boot (Embedded Tomcat + Java 21 Virtual Threads)
 
 ## 2. Механизмы Spring и ORM поверх Java Core
 
-В соответствии с требованиями [курсовая.PDF](../курсовая.PDF), ниже зафиксирована связь используемых аннотаций с базовыми механизмами Java Core:
+В соответствии с требованиями [курсовая.PDF](./assets/курсовая.PDF), ниже зафиксирована связь используемых аннотаций с базовыми механизмами Java Core:
 
 - **IoC-контейнер и внедрение зависимостей:** `ApplicationContext` хранит экземпляры бинов (реестр синглтонов на базе `ConcurrentHashMap`). С помощью **Java Reflection API** Spring обнаруживает классы с `@Service`, `@Repository`, `@RestController` и вызывает их конструкторы, передавая необходимые зависимости.
 - **Прокси и управление транзакциями:** методы с `@Transactional` оборачиваются в динамические прокси (CGLIB / JDK Proxy), которые открывают JDBC-транзакцию (`setAutoCommit(false)`), выполняют метод и фиксируют (`commit()`) либо откатывают (`rollback()`) изменения. Сетевые вызовы к внешним мессенджерам (`AccountService`, `ChatService`, `MessageService`) вынесены за пределы транзакций через `TransactionTemplate`, чтобы не удерживать соединения пула HikariCP ([ADR-006](./decisions/ADR-006-db-idempotency-tx-isolation-and-storage.md)).

@@ -48,5 +48,5 @@ frontend/node_modules/
 frontend/dist/
 
 ### audit ###
-/*_DRIFT_REPORT.md
-/consolidated_review_report.md
+docs/reports/*_DRIFT_REPORT.md
+docs/reports/consolidated_review_report.md
