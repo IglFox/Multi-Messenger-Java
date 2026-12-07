@@ -42,6 +42,8 @@ build/
 ### data ###
 tdlib-sessions
 uploads/
+.env
+
 
 ### frontend ###
 frontend/node_modules/

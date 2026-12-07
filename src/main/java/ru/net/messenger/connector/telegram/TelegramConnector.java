@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import ru.net.messenger.connector.AbstractMessengerConnector;
 import ru.net.messenger.connector.IncomingMessageEvent;
@@ -19,6 +20,7 @@ import ru.net.messenger.domain.enums.AccountStatus;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.PresenceStatus;
 import ru.net.messenger.domain.enums.ProviderType;
+import ru.net.messenger.repo.ChatRepository;
 import ru.net.messenger.service.CryptoService;
 import ru.net.messenger.service.FileService;
 
@@ -46,8 +48,11 @@ public class TelegramConnector extends AbstractMessengerConnector {
     private final TelegramSessionManager sessionManager;
     private final TelegramMapper mapper;
     private final FileService fileService;
+    private final ChatRepository chatRepository;
+    private final TransactionTemplate transactionTemplate;
     private final ApplicationEventPublisher eventPublisher;
     private final Set<Long> selfSentAttachmentIds = ConcurrentHashMap.newKeySet();
+    private final Set<Long> avatarSyncInProgress = ConcurrentHashMap.newKeySet();
 
     public TelegramConnector(
             CryptoService cryptoService,
@@ -55,12 +60,16 @@ public class TelegramConnector extends AbstractMessengerConnector {
             TelegramSessionManager sessionManager,
             TelegramMapper mapper,
             FileService fileService,
+            ChatRepository chatRepository,
+            TransactionTemplate transactionTemplate,
             ApplicationEventPublisher eventPublisher
     ) {
         super(cryptoService, objectMapper);
         this.sessionManager = sessionManager;
         this.mapper = mapper;
         this.fileService = fileService;
+        this.chatRepository = chatRepository;
+        this.transactionTemplate = transactionTemplate;
         this.eventPublisher = eventPublisher;
     }
 
@@ -121,7 +130,7 @@ public class TelegramConnector extends AbstractMessengerConnector {
                     .get(15, TimeUnit.SECONDS);
 
             List<ExternalChat> result = new ArrayList<>();
-            boolean skipAvatars = false;
+            List<PendingAvatar> pendingAvatars = new ArrayList<>();
             for (int i = 0; i < chats.chatIds.length; i++) {
                 if (i > 0) {
                     try {
@@ -140,16 +149,11 @@ public class TelegramConnector extends AbstractMessengerConnector {
                         ? Instant.ofEpochSecond(tdChat.lastMessage.date)
                         : null;
                 String avatarPath = null;
-                if (!skipAvatars && tdChat.photo != null) {
-                    try {
-                        avatarPath = mapper.downloadAvatar(client, tdChat.photo.small, "tg-chat-" + account.getId() + "-" + tdChat.id, fileService);
-                    } catch (Exception e) {
-                        if (TelegramMapper.isFloodWait(e)) {
-                            skipAvatars = true;
-                            log.warn("Telegram FLOOD_WAIT during avatar sync for account {}, skipping remaining avatars", account.getId());
-                        } else {
-                            log.debug("Failed to download Telegram avatar for chat {}: {}", tdChat.id, e.getMessage());
-                        }
+                if (tdChat.photo != null && tdChat.photo.small != null) {
+                    String avatarKey = "tg-chat-" + account.getId() + "-" + tdChat.id;
+                    avatarPath = mapper.copyCachedAvatar(tdChat.photo.small, avatarKey, fileService);
+                    if (avatarPath == null) {
+                        pendingAvatars.add(new PendingAvatar(String.valueOf(tdChat.id), tdChat.photo.small, avatarKey));
                     }
                 }
                 PresenceInfo presence = new PresenceInfo(null, null);
@@ -173,6 +177,7 @@ public class TelegramConnector extends AbstractMessengerConnector {
                         presence.lastSeenAt()
                 ));
             }
+            startBackgroundAvatarSync(account.getId(), client, pendingAvatars);
             return result;
         } catch (Exception e) {
             throw providerError("Failed to sync Telegram chats", e);
@@ -400,5 +405,57 @@ public class TelegramConnector extends AbstractMessengerConnector {
                     extracted.mimeType()
             ));
         });
+    }
+
+    private void startBackgroundAvatarSync(
+            Long accountId,
+            SimpleTelegramClient client,
+            List<PendingAvatar> pendingAvatars
+    ) {
+        if (pendingAvatars.isEmpty() || !avatarSyncInProgress.add(accountId)) {
+            return;
+        }
+        Thread.startVirtualThread(() -> {
+            try {
+                for (int i = 0; i < pendingAvatars.size(); i++) {
+                    if (sessionManager.getActiveClient(accountId) == null) {
+                        break;
+                    }
+                    if (i > 0) {
+                        try {
+                            Thread.sleep(350);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                    PendingAvatar item = pendingAvatars.get(i);
+                    try {
+                        String avatarPath = mapper.downloadAvatar(client, item.file(), item.avatarKey(), fileService);
+                        if (avatarPath != null && !avatarPath.isBlank()) {
+                            transactionTemplate.executeWithoutResult(status ->
+                                    chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, item.externalChatId())
+                                            .filter(c -> c.getAvatarPath() == null || c.getAvatarPath().isBlank())
+                                            .ifPresent(c -> {
+                                                c.setAvatarPath(avatarPath);
+                                                chatRepository.save(c);
+                                            })
+                            );
+                        }
+                    } catch (IllegalStateException e) {
+                        log.warn("Stopping background Telegram avatar sync for account {} ({}/{}) due to rate limit or timeout",
+                                accountId, i + 1, pendingAvatars.size());
+                        break;
+                    } catch (Exception e) {
+                        log.debug("Background avatar download failed for chat {}: {}", item.externalChatId(), e.getMessage());
+                    }
+                }
+            } finally {
+                avatarSyncInProgress.remove(accountId);
+            }
+        });
+    }
+
+    private record PendingAvatar(String externalChatId, TdApi.File file, String avatarKey) {
     }
 }

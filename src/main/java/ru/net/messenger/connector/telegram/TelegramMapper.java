@@ -203,6 +203,20 @@ public class TelegramMapper {
         );
     }
 
+    /**
+     * Копирует аватар только если файл уже скачан локально в кэш TDLib (без сетевых запросов).
+     */
+    public String copyCachedAvatar(TdApi.File photoFile, String avatarKey, FileService fileService) {
+        if (photoFile == null || fileService == null) {
+            return null;
+        }
+        if (photoFile.local != null && photoFile.local.isDownloadingCompleted
+                && photoFile.local.path != null && !photoFile.local.path.isBlank()) {
+            return fileService.copyAvatarFile(avatarKey, Path.of(photoFile.local.path));
+        }
+        return null;
+    }
+
     public String downloadAvatar(
             SimpleTelegramClient client,
             TdApi.File photoFile,
@@ -212,20 +226,17 @@ public class TelegramMapper {
         if (client == null || photoFile == null || fileService == null) {
             return null;
         }
+        String cached = copyCachedAvatar(photoFile, avatarKey, fileService);
+        if (cached != null) {
+            return cached;
+        }
         try {
-            TdApi.File file = photoFile;
-            if (file.local == null || !file.local.isDownloadingCompleted
-                    || file.local.path == null || file.local.path.isBlank()) {
-                file = client.send(new TdApi.DownloadFile(photoFile.id, 1, 0, 0, true))
-                        .get(5, TimeUnit.SECONDS);
-            }
-            if (file != null && file.local != null && file.local.isDownloadingCompleted
-                    && file.local.path != null && !file.local.path.isBlank()) {
-                return fileService.copyAvatarFile(avatarKey, Path.of(file.local.path));
-            }
+            TdApi.File file = client.send(new TdApi.DownloadFile(photoFile.id, 1, 0, 0, true))
+                    .get(5, TimeUnit.SECONDS);
+            return copyCachedAvatar(file, avatarKey, fileService);
         } catch (Exception e) {
-            if (isFloodWait(e)) {
-                throw new IllegalStateException("Telegram FLOOD_WAIT during avatar download", e);
+            if (isFloodWait(e) || isTimeout(e)) {
+                throw new IllegalStateException("Telegram rate limit or timeout during avatar download", e);
             }
             log.debug("Failed to download Telegram avatar {}: {}", avatarKey, e.getMessage());
         }
@@ -237,6 +248,17 @@ public class TelegramMapper {
         while (current != null) {
             String msg = current.getMessage();
             if (msg != null && (msg.contains("FLOOD_WAIT") || msg.contains("420"))) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    static boolean isTimeout(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof java.util.concurrent.TimeoutException) {
                 return true;
             }
             current = current.getCause();

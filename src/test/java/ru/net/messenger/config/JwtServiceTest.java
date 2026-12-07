@@ -61,4 +61,10 @@ public class JwtServiceTest {
         assertNull(jwtService.parseValidClaims(null));
     }
 
+    @Test
+    void constructor_nonStandardBase64Secret_throwsDecodingException() {
+        assertThrows(io.jsonwebtoken.io.DecodingException.class,
+                () -> new JwtService("not-valid-base64-with-dashes", 1000L));
+    }
+
 }
