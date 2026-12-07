@@ -4,7 +4,7 @@
 Reusable, unstyled-primitive-backed UI components built on Radix UI primitives, `class-variance-authority`, and Tailwind CSS utility classes via `cn` (`../../lib/utils.js`). Provides consistent styling, variants, and accessibility primitives for the messenger frontend.
 
 ## Interface
-- `[avatar.jsx:Avatar]` — Deterministic color-hashed initials avatar (`size`: `'xs' | 'sm' | 'md' | 'lg'`).
+- `[avatar.jsx:Avatar]` — Authenticated image avatar (`src` fetched with `Authorization: Bearer` and cached in `avatarBlobCache`) with deterministic color-hashed initials fallback (`size`: `'xs' | 'sm' | 'md' | 'lg'`) and live `status` dot (`ONLINE`, `AWAY`, `DND`, `RECENTLY`, `OFFLINE`).
 - `[badge.jsx:Badge]`, `[badge.jsx:providerBadgeVariant]` — Status and messenger provider badges (`default`, `secondary`, `outline`, `telegram`, `mattermost`, `email`, `success`, `warning`, `destructive`).
 - `[button.jsx:Button]` — Forward-ref button with `variant` and `size` CVA presets.
 - `[dialog.jsx:Dialog]`, `[dialog.jsx:DialogTrigger]`, `[dialog.jsx:DialogClose]`, `[dialog.jsx:DialogContent]` — Radix Dialog wrapper with portal, backdrop overlay, and optional header (`title`, `description`).

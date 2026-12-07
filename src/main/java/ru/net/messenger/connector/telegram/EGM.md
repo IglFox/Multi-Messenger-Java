@@ -6,7 +6,7 @@ Implements the Telegram provider connector on top of TDLib (`tdlight-java`), spl
 ## Interface
 - `[TelegramConnector.java:TelegramConnector]` - `ProviderType.TELEGRAM` connector (`initialStatus`, `requiresSessionDir`, `startSession`, `submitAuthStep`, `restoreActiveSession`, `disconnect`, `syncChats`, `fetchMessages`, `fetchMessagesBefore`, `resolveChatTitle`, `sendMessage`, `sendAttachment`)
 - `[TelegramSessionManager.java:TelegramSessionManager]` - TDLib client lifecycle, 2FA login (`startLogin`, `getOrRestoreClient`, `getActiveClient`, `submitCode`, `submitPassword`, `disconnect`, `shutdown`), and account status updates
-- `[TelegramMapper.java:TelegramMapper]` - TDLib-to-DTO mapping (`cacheChatMeta`, `resolveChatMeta`, `extractSenderExternalId`, `resolveSenderName`, `extractReplyIds`, `extractContent`, `toExternalMessage`, `downloadFile`) and records `ChatMeta`, `ExtractedTdContent`
+- `[TelegramMapper.java:TelegramMapper]` - TDLib-to-DTO mapping with 5-min TTL caches (`cacheChatMeta`, `invalidateChatMeta`, `invalidateUser`, `resolveChatMeta`, `extractSenderExternalId`, `resolveSenderName`, `downloadAvatar`, `mapUserStatus`, `extractReplyIds`, `extractContent`, `toExternalMessage`, `downloadFile`) and records `ChatMeta`, `PresenceInfo`, `ExtractedTdContent`
 
 ## Invariants
 - `[TelegramSessionManager.java:TelegramSessionManager]` - Requires `app.telegram.api-id > 0` and non-blank `app.telegram.api-hash`; `submitCode`/`submitPassword` require a pending `CompletableFuture` in `pendingCodes`/`pendingPasswords`

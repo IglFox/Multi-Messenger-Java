@@ -10,8 +10,8 @@ Implements core business logic for user management, JWT authentication, AES-256-
 - `[AccountService.java:AccountService]` - Unified connected account management via `ConnectorRegistry` (`listUserAccounts`, `connectAccount`, `submitAuthStep`, `deleteAccount`, `aadContext`)
 - `[ChatService.java:ChatService]` - Chat listing, ownership checks, provider chat/message sync, placeholder title healing, and background backfill (`listChats`, `getChat`, `syncAccountChats`, `getOwnedChat`, `healPlaceholderChatTitles`, `startBackgroundBackfill`)
 - `[MessageService.java:MessageService]` - Chat message history (with `before`/`limit` pagination), sending, forwarding, search, incoming event persistence, and sync persistence (`getChatMessages`, `sendMessage`, `forwardMessage`, `search`, `onIncomingMessage`, `saveSyncedMessages`)
-- `[FileService.java:FileService]` - Attachment upload, local ingestion, and authorized download (`upload`, `uploadWithTarget`, `storeLocalAttachment`, `loadOwnedFile`, `deleteFilesQuietly`, records `DownloadFile`, `UploadedAttachment`)
-- `[RealtimeEventService.java:RealtimeEventService]` - Sends STOMP user-queue notifications (`notifyNewMessage`, `notifyAccountStatus`)
+- `[FileService.java:FileService]` - Attachment upload, local ingestion, avatar storage, and authorized download (`upload`, `uploadWithTarget`, `storeLocalAttachment`, `saveAvatarBytes`, `copyAvatarFile`, `loadAvatarResource`, `loadOwnedFile`, `deleteFilesQuietly`, records `DownloadFile`, `UploadedAttachment`)
+- `[RealtimeEventService.java:RealtimeEventService]` - Sends STOMP user-queue notifications (`notifyNewMessage`, `notifyAccountStatus`, `notifyPresence`)
 
 ## Invariants
 - `[CryptoService.java:CryptoService]` - `app.encryption.key` must Base64-decode to 32 bytes; payloads use `v1:` prefix with 12-byte IV and 128-bit GCM tag; `aadContext` binds ciphertext to `user:<userId>:<PROVIDER>`

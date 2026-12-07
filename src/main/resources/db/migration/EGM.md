@@ -1,7 +1,7 @@
 # db/migration
 
 ## Overview
-Versioned PostgreSQL Flyway migration scripts (`V1` through `V4`) defining the relational schema, foreign-key cascades, uniqueness constraints, and query indexes for the multi-messenger domain.
+Versioned PostgreSQL Flyway migration scripts (`V1` through `V5`) defining the relational schema, foreign-key cascades, uniqueness constraints, and query indexes for the multi-messenger domain.
 
 ## Interface
 - `V1__init.sql`: Creates table `users` (`id BIGSERIAL PRIMARY KEY`, `username VARCHAR(50) NOT NULL UNIQUE`, `email VARCHAR(120) NOT NULL UNIQUE`, `password_hash VARCHAR(255) NOT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`).
@@ -14,9 +14,10 @@ Versioned PostgreSQL Flyway migration scripts (`V1` through `V4`) defining the r
   - Creates indexes: `idx_connected_accounts_user` on `connected_accounts(user_id)`, `idx_chats_account_last_msg` on `chats(connected_account_id, last_message_at DESC)`, `idx_messages_chat_sent_at` on `messages(chat_id, sent_at DESC)`, `idx_attachments_message` on `attachments(message_id)`.
 - `V3__constraints_and_indexes.sql`: Creates partial unique index `uq_messages_chat_external_id` on `messages(chat_id, external_message_id) WHERE external_message_id IS NOT NULL`.
 - `V4__message_replies.sql`: Alters `messages` to add `reply_to_external_id VARCHAR(255)`, `thread_root_external_id VARCHAR(255)`, and `reply_preview VARCHAR(255)`.
+- `V5__avatars_and_presence.sql`: Alters `chats` to add `avatar_path VARCHAR(500)`, `presence_status VARCHAR(20)`, `last_seen_at TIMESTAMPTZ`, and alters `chat_members` to add `avatar_path VARCHAR(500)`.
 
 ## Invariants
-- Flyway migrations are append-only: existing `V1`–`V4` files must not be modified after application; schema changes require a new `V5__...` migration.
+- Flyway migrations are append-only: existing `V1`–`V5` files must not be modified after application; schema changes require a new `V6__...` migration.
 - Deleting a `users`, `connected_accounts`, `chats`, or `messages` row cascades to dependent child rows (`ON DELETE CASCADE`), while deleting a `chat_members` row sets `messages.sender_member_id` to `NULL` (`ON DELETE SET NULL`).
 - Partial unique index `uq_messages_chat_external_id` prevents duplicate ingestion of messages with the same `(chat_id, external_message_id)` when `external_message_id` is non-null.
 - Schema definitions must stay aligned with JPA `@Entity` models because `spring.jpa.hibernate.ddl-auto` is set to `validate`.

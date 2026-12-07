@@ -19,6 +19,7 @@
 - [ADR-007](./decisions/ADR-007-unified-threads-and-replies.md) — унифицированные ответы и треды (`reply_to_external_id`, `thread_root_external_id`, `reply_preview`).
 - [ADR-008](./decisions/ADR-008-frontend-shadcn-mattermost-layout.md) — UI в стиле Mattermost на базе `shadcn/ui`, изоляция тредов и `externalMessageId` в `MessageDto`.
 - [ADR-009](./decisions/ADR-009-connector-spi-unification-and-ssrf-guard.md) — унификация SPI коннекторов, `ConnectorStartupListener`, `ConnectorNetworkGuard` (SSRF) и `app.cors.allowed-origins`.
+- [ADR-010](./decisions/ADR-010-avatars-mutable-names-and-presence.md) — локальное кэширование аватарок, обновление имён (TTL + `ensureMember`) и live-статусы (`/user/queue/presence`).
 
 ## Диаграммы
 
