@@ -1,0 +1,21 @@
+# Скопируйте этот файл в application-local.yml (он в .gitignore) и запускайте с профилем -Dspring-boot.run.profiles=local
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5433/messenger
+    username: messenger
+    password: messenger
+
+app:
+  security:
+    allow-private-hosts: true
+  jwt:
+    # Base64 строка >= 32 байт (openssl rand -base64 32)
+    secret: replace-with-base64-secret-at-least-32-bytes
+  encryption:
+    # Ровно 32 байта в Base64 (openssl rand -base64 32)
+    key: replace-with-base64-32-byte-aes-key
+  telegram:
+    # Ключи приложения из https://my.telegram.org
+    api-id: 0
+    api-hash: your_telegram_api_hash
+    use-test-dc: false

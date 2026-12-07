@@ -43,6 +43,7 @@ build/
 tdlib-sessions
 uploads/
 .env
+application-local.yml
 
 
 ### frontend ###
