@@ -37,7 +37,7 @@ else (Входящее событие — UC-9)
   |Внешний провайдер (TG / MM / Email)|
   :Событие нового сообщения\n(TDLib update / Mattermost WS);
   |Backend (MessageService / FileService)|
-  :IncomingMessageService\n(проверка дубликата external_message_id);
+  :MessageService.onIncomingMessage\n(IncomingMessageEvent, проверка дубликата external_message_id);
   |PostgreSQL & ./uploads|
   :Сохранить в messages\nи обновить last_message_at;
   |Backend (MessageService / FileService)|

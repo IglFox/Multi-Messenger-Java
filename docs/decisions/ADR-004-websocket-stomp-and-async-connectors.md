@@ -15,7 +15,7 @@ Accepted
 ## Decision
 1. **STOMP-аутентификация через `ChannelInterceptor`:** HTTP-handshake `/ws/**` открыт в `SecurityConfig`, а проверка JWT выполняется в `WebSocketConfig` при получении STOMP-фрейма `CONNECT` (заголовок `Authorization: Bearer <jwt>`). Персональная доставка идёт через `SimpMessagingTemplate.convertAndSendToUser(userId, "/queue/...", ...)`.
 2. **Открытый `/error` в `SecurityConfig`:** добавлен в `.permitAll()`, чтобы при исключении в контроллере/сервисе внутренний forward Tomcat на `/error` не перехватывался Spring Security как `401 Unauthorized`.
-3. **Транзакционный мост `IncomingMessageService`:** фоновые потоки коннекторов не работают с JPA напрямую, а вызывают отдельный `@Service` с `@Transactional` (`IncomingMessageService`), чтобы гарантировать корректную работу Spring-прокси и консистентность БД. Для Telegram chatId `< 0` при автосоздании чата определяется как `ChatType.GROUP`, а `/sync` актуализирует `type` и `title`.
+3. **Событийный мост `IncomingMessageEvent` → `MessageService.onIncomingMessage`:** фоновые потоки коннекторов не работают с JPA напрямую, а публикуют Spring-событие `IncomingMessageEvent` через `ApplicationEventPublisher`; слушатель `@EventListener` в `MessageService` сохраняет сообщение через `TransactionTemplate` (после скачивания вложений), чтобы гарантировать консистентность БД без удержания соединений во время сетевого I/O. Для Telegram chatId `< 0` при автосоздании чата определяется как `ChatType.GROUP`, а `/sync` актуализирует `type` и `title`.
 
 ## Alternatives Considered
 
@@ -25,7 +25,7 @@ Accepted
 
 ### Вызов репозиториев напрямую из `TelegramConnector`
 - Минусы: отсутствие единой транзакции на создание чата + сообщения + обновление `last_message_at`, риск `LazyInitializationException` при маппинге `MessageDto`.
-- Отклонено в пользу `IncomingMessageService`.
+- Отклонено в пользу `IncomingMessageEvent` + `MessageService.onIncomingMessage`.
 
 ## Consequences
 - Реалтайм-уведомления изолированы по `userId` в `/user/queue/messages` и `/user/queue/accounts`.

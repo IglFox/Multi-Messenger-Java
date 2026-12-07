@@ -17,7 +17,7 @@ Accepted
 
 ## Decision
 1. **Библиотека компонентов — `shadcn/ui` (Radix UI + Tailwind CSS v4):**
-   - В `frontend/src/components/ui/` добавлены примитивы на базе `@radix-ui/react-*` (`dialog`, `dropdown-menu`, `tabs`, `tooltip`, `separator`), `class-variance-authority`, `clsx` и `tailwind-merge`.
+   - В `frontend/src/components/ui/` добавлены примитивы на базе `@radix-ui/react-*` (`avatar`, `badge`, `button`, `dialog`, `dropdown-menu`, `input`, `separator`, `tabs`, `textarea`, `tooltip`), `class-variance-authority`, `clsx` и `tailwind-merge`.
    - Настроены CSS-токены в `frontend/src/index.css` для двух тем: светлой **Mattermost Classic** (тёмно-синий сайдбар `#1e325c` и белый рабочий экран) и тёмной **Dark** с переключателем в `TopBar`.
 2. **3-колоночная компоновка в стиле Mattermost:**
    - `TopBar` — глобальный поиск по сообщениям, статус WebSocket, переключатель темы, доступ к аккаунтам и меню пользователя.
@@ -44,6 +44,6 @@ Accepted
 - Отклонено: модель Mattermost с изолированной правой панелью треда лучше соответствует целевой компоновке.
 
 ## Consequences
-- Фронтенд разбит на модульные компоненты (`TopBar`, `ChatSidebar`, `MessageList`, `MessageComposer`, `ThreadPanel`) и переиспользуемые UI-примитивы в `frontend/src/components/ui/`.
+- Фронтенд разбит на модульные компоненты (`AuthView`, `TopBar`, `ChatSidebar`, `MessageList`, `MessageComposer`, `ThreadPanel`, `AccountsModal`, `ForwardModal`, `AttachmentList`) и переиспользуемые UI-примитивы в `frontend/src/components/ui/`.
 - Требуется перезапуск Spring Boot бэкенда, чтобы клиент получал `externalMessageId` в `MessageDto` для точной привязки тредов.
 - Если корневое сообщение треда старше загруженных 50 сообщений, ответ не теряется и остаётся видимым в основной ленте с `replyPreview`.

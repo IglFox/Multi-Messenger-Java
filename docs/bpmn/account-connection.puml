@@ -8,29 +8,29 @@ start
 if (Провайдер?) then (Telegram — UC-3)
   :Ввести номер телефона;
   |Backend (AccountController / AccountService)|
-  :POST /api/accounts/telegram/start;
+  :POST /api/accounts/TELEGRAM/connect;
   :Проверить дубликат и создать\nзапись в connected_accounts;
   |Коннектор (TelegramConnector / TDLib)|
   :Запустить клиент TDLib\nи отправить номер телефона;
-  :Событие WAITING_CODE\n-> STOMP /user/queue/accounts;
+  :Событие WAIT_CODE\n-> STOMP /user/queue/accounts;
   |Пользователь (Browser)|
   :Ввести код подтверждения;
   |Backend (AccountController / AccountService)|
-  :POST /api/accounts/telegram/{id}/code;
+  :POST /api/accounts/{id}/auth-step (step=code);
   |Коннектор (TelegramConnector / TDLib)|
   if (Требуется 2FA?) then (Да)
-    :Событие WAITING_PASSWORD\n-> STOMP /user/queue/accounts;
+    :Событие WAIT_PASSWORD\n-> STOMP /user/queue/accounts;
     |Пользователь (Browser)|
     :Ввести облачный пароль 2FA;
     |Backend (AccountController / AccountService)|
-    :POST /api/accounts/telegram/{id}/password;
+    :POST /api/accounts/{id}/auth-step (step=password);
   else (Нет)
   endif
   :Авторизация завершена (ACTIVE);
 elseif (Mattermost — UC-4) then
   :Ввести serverUrl и accessToken;
   |Backend (AccountController / AccountService)|
-  :POST /api/accounts/mattermost;
+  :POST /api/accounts/MATTERMOST/connect;
   |Коннектор (MattermostConnector)|
   :GET /api/v4/users/me\n(проверка токена и URL);
   if (Токен валиден?) then (Нет)
@@ -42,9 +42,9 @@ elseif (Mattermost — UC-4) then
 else (Email — UC-5)
   :Ввести email, IMAP/SMTP,\nappPassword;
   |Backend (AccountController / AccountService)|
-  :POST /api/accounts/email;
+  :POST /api/accounts/EMAIL/connect;
   |Коннектор (EmailConnector)|
-  :Проверить подключение IMAP/SMTP;
+  :Проверить подключение IMAP\nи валидировать формат SMTP host/port;
   if (Подключение успешно?) then (Нет)
     :Вернуть 502 Bad Gateway;
     stop
