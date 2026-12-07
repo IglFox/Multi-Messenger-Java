@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { MessageSquare, MessageSquareText, Hash, Mail } from 'lucide-react';
+import { ArrowLeft, MessageSquare, MessageSquareText, Hash, Mail } from 'lucide-react';
 import { api, clearAuth, getSavedAuth } from './api.js';
 import { createStompClient } from './stomp.js';
 import AuthView from './components/AuthView.jsx';
@@ -62,6 +62,8 @@ export default function App() {
   const selectedChatIdRef = useRef(null);
   selectedChatIdRef.current = selectedChat?.id ?? null;
   const syncedTokenRef = useRef(null);
+  const sessionEpochRef = useRef(0);
+  const chatRefreshTimerRef = useRef(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -78,6 +80,11 @@ export default function App() {
     : allChats;
 
   function handleLogout() {
+    sessionEpochRef.current += 1;
+    if (chatRefreshTimerRef.current) {
+      clearTimeout(chatRefreshTimerRef.current);
+      chatRefreshTimerRef.current = null;
+    }
     syncedTokenRef.current = null;
     clearAuth();
     setAuth(null);
@@ -114,10 +121,12 @@ export default function App() {
   }
 
   async function refreshAccountsAndChats() {
+    const epoch = sessionEpochRef.current;
     const [accList, chatList] = await Promise.all([
       api.listAccounts(),
       api.listChats(),
     ]);
+    if (epoch !== sessionEpochRef.current) return [];
     setAccounts(accList);
     setAllChats(chatList);
     if (selectedChatIdRef.current) {
@@ -131,6 +140,7 @@ export default function App() {
       }
       setSelectedChat(updated);
       const msgs = await api.getMessages(selectedChatIdRef.current, 50);
+      if (epoch !== sessionEpochRef.current) return [];
       setMessages([...msgs].reverse());
     }
     return accList;
@@ -138,18 +148,24 @@ export default function App() {
 
   useEffect(() => {
     if (!auth) return;
+    const epoch = sessionEpochRef.current;
 
     refreshAccountsAndChats()
       .then((accList) => {
+        if (epoch !== sessionEpochRef.current) return;
         if (syncedTokenRef.current === auth.token) return;
         syncedTokenRef.current = auth.token;
         const activeAccounts = (accList || []).filter((a) => a.status === 'ACTIVE');
         if (activeAccounts.length === 0) return;
         Promise.allSettled(activeAccounts.map((a) => api.syncAccount(a.id)))
-          .then(() => refreshAccountsAndChats().catch(() => {}));
+          .then(() => {
+            if (epoch === sessionEpochRef.current) {
+              refreshAccountsAndChats().catch(() => {});
+            }
+          });
       })
       .catch((err) => {
-        if (err.status === 401) {
+        if (epoch === sessionEpochRef.current && err.status === 401) {
           handleLogout();
         }
       });
@@ -158,10 +174,13 @@ export default function App() {
       onConnectChange: setWsConnected,
       onAuthError: handleLogout,
       onAccountStatus: () => {
-        api.listAccounts().then(setAccounts).catch(() => {});
+        if (epoch !== sessionEpochRef.current) return;
+        api.listAccounts().then((list) => {
+          if (epoch === sessionEpochRef.current) setAccounts(list);
+        }).catch(() => {});
       },
       onPresence: (evt) => {
-        if (!evt?.chatId) return;
+        if (epoch !== sessionEpochRef.current || !evt?.chatId) return;
         setAllChats((prev) =>
           prev.map((c) =>
             c.id === evt.chatId
@@ -176,16 +195,31 @@ export default function App() {
         );
       },
       onMessage: (incoming) => {
+        if (epoch !== sessionEpochRef.current) return;
         if (incoming.chatId === selectedChatIdRef.current) {
           setMessages((prev) =>
             prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
           );
         }
-        api.listChats().then(setAllChats).catch(() => {});
+        if (!chatRefreshTimerRef.current) {
+          chatRefreshTimerRef.current = setTimeout(() => {
+            chatRefreshTimerRef.current = null;
+            if (epoch !== sessionEpochRef.current) return;
+            api.listChats().then((list) => {
+              if (epoch === sessionEpochRef.current) setAllChats(list);
+            }).catch(() => {});
+          }, 1200);
+        }
       },
     });
 
-    return () => stomp.deactivate();
+    return () => {
+      stomp.deactivate();
+      if (chatRefreshTimerRef.current) {
+        clearTimeout(chatRefreshTimerRef.current);
+        chatRefreshTimerRef.current = null;
+      }
+    };
   }, [auth]);
 
   useEffect(() => {
@@ -382,7 +416,7 @@ export default function App() {
 
   return (
     <TooltipProvider>
-      <div className="h-screen flex flex-col bg-background text-foreground overflow-hidden">
+      <div className="h-dvh flex flex-col bg-background text-foreground overflow-hidden">
         <TopBar
           user={auth.user}
           wsConnected={wsConnected}
@@ -418,14 +452,28 @@ export default function App() {
             onProviderFilterChange={setProviderFilter}
             onOpenAccounts={() => setShowAccounts(true)}
             accountsCount={accounts.length}
+            className={selectedChat ? 'hidden md:flex' : 'flex'}
           />
 
           {/* Main Chat Pane */}
-          <main className="flex-1 flex flex-col bg-background min-w-0">
+          <main
+            className={`flex-1 flex-col bg-background min-w-0 ${
+              selectedChat ? (activeThread ? 'hidden lg:flex' : 'flex') : 'hidden md:flex'
+            }`}
+          >
             {selectedChat ? (
               <>
-                <header className="h-13 border-b border-border px-5 flex items-center justify-between shrink-0 bg-card">
+                <header className="h-12 border-b border-border px-4 flex items-center justify-between shrink-0 bg-card">
                   <div className="flex items-center gap-2.5 min-w-0">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => setSelectedChat(null)}
+                      className="md:hidden shrink-0"
+                      title="К списку чатов"
+                    >
+                      <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
+                    </Button>
                     {selectedChat.type === 'PRIVATE' || selectedChat.avatarUrl ? (
                       <Avatar
                         name={selectedChat.title}
@@ -434,13 +482,13 @@ export default function App() {
                         size="sm"
                       />
                     ) : selectedChat.type === 'EMAIL_THREAD' ? (
-                      <Mail className="h-4 w-4 text-muted-foreground shrink-0" />
+                      <Mail className="h-4 w-4 text-muted-foreground shrink-0" strokeWidth={1.75} />
                     ) : (
-                      <Hash className="h-4 w-4 text-muted-foreground shrink-0" />
+                      <Hash className="h-4 w-4 text-muted-foreground shrink-0" strokeWidth={1.75} />
                     )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <h2 className="text-sm font-bold text-foreground truncate">
+                        <h2 className="text-sm font-semibold text-foreground truncate">
                           {selectedChat.title}
                         </h2>
                         <Badge variant={providerBadgeVariant(selectedChat.provider)}>
@@ -448,7 +496,7 @@ export default function App() {
                         </Badge>
                       </div>
                       {selectedChat.type === 'PRIVATE' && formatPresenceLabel(selectedChat.presenceStatus, selectedChat.lastSeenAt) ? (
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-[11px] text-muted-foreground tabular-nums">
                           {formatPresenceLabel(selectedChat.presenceStatus, selectedChat.lastSeenAt)}
                         </p>
                       ) : (
@@ -477,7 +525,7 @@ export default function App() {
                       }}
                       title="Панель треда"
                     >
-                      <MessageSquareText className="h-4 w-4" />
+                      <MessageSquareText className="h-4 w-4" strokeWidth={1.75} />
                     </Button>
                   </div>
                 </header>
@@ -565,12 +613,15 @@ export default function App() {
           />
         </div>
 
-        <AccountsModal
-          open={showAccounts}
-          accounts={accounts}
-          onClose={() => setShowAccounts(false)}
-          onChanged={() => refreshAccountsAndChats()}
-        />
+        {showAccounts && (
+          <AccountsModal
+            open={showAccounts}
+            accounts={accounts}
+            onClose={() => setShowAccounts(false)}
+            onChanged={() => refreshAccountsAndChats()}
+            onAuthError={handleLogout}
+          />
+        )}
 
         <ForwardModal
           message={forwardingMsg}

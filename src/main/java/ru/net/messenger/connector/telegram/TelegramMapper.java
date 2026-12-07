@@ -224,9 +224,24 @@ public class TelegramMapper {
                 return fileService.copyAvatarFile(avatarKey, Path.of(file.local.path));
             }
         } catch (Exception e) {
+            if (isFloodWait(e)) {
+                throw new IllegalStateException("Telegram FLOOD_WAIT during avatar download", e);
+            }
             log.debug("Failed to download Telegram avatar {}: {}", avatarKey, e.getMessage());
         }
         return null;
+    }
+
+    static boolean isFloodWait(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            String msg = current.getMessage();
+            if (msg != null && (msg.contains("FLOOD_WAIT") || msg.contains("420"))) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     public PresenceInfo mapUserStatus(TdApi.UserStatus status) {

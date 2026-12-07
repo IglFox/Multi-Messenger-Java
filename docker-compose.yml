@@ -10,6 +10,11 @@ services:
       - "5433:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U messenger -d messenger"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   mattermost:
     image: mattermost/mattermost-preview:latest
@@ -17,7 +22,31 @@ services:
     ports:
       - "8065:8065"
 
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: messenger-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/messenger
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-messenger}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-messenger}
+      JWT_SECRET: ${JWT_SECRET:-change-me-dev-jwt-secret-base64-at-least-32-bytes-long-0000}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-0}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+      TELEGRAM_USE_TEST_DC: ${TELEGRAM_USE_TEST_DC:-false}
+      APP_ALLOW_PRIVATE_HOSTS: ${APP_ALLOW_PRIVATE_HOSTS:-false}
+    volumes:
+      - uploads_data:/app/uploads
+      - tdlib_sessions:/app/tdlib-sessions
+
 volumes:
   pg_data:
-  # Именованный том для хранения вложений (./uploads в контейнере приложения)
   uploads_data:
+  tdlib_sessions:

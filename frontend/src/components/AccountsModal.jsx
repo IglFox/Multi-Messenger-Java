@@ -8,7 +8,7 @@ import { Badge, providerBadgeVariant } from './ui/badge.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs.jsx';
 import { Separator } from './ui/separator.jsx';
 
-export default function AccountsModal({ open, accounts, onClose, onChanged }) {
+export default function AccountsModal({ open, accounts, onClose, onChanged, onAuthError }) {
   const [tab, setTab] = useState('TELEGRAM');
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
@@ -40,6 +40,10 @@ export default function AccountsModal({ open, accounts, onClose, onChanged }) {
       await onChanged();
       if (successMsg) setInfo(successMsg);
     } catch (err) {
+      if (err?.status === 401 && onAuthError) {
+        onAuthError();
+        return;
+      }
       setError(err.message);
     } finally {
       setBusy(false);

@@ -4,8 +4,6 @@ import {
   Search,
   Hash,
   Mail,
-  Send,
-  Server,
   MessageSquare,
   ChevronDown,
   ChevronRight,
@@ -28,19 +26,19 @@ const PROVIDER_SHORT = {
 };
 
 const PROVIDER_DOT = {
-  TELEGRAM: 'bg-sky-400',
-  MATTERMOST: 'bg-indigo-400',
-  EMAIL: 'bg-amber-400',
+  TELEGRAM: 'bg-sky-500',
+  MATTERMOST: 'bg-blue-600',
+  EMAIL: 'bg-amber-500',
 };
 
 function ChatIcon({ chat }) {
   if (chat.type === 'EMAIL_THREAD') {
-    return <Mail className="h-3.5 w-3.5 text-sidebar-muted shrink-0" />;
+    return <Mail className="h-3.5 w-3.5 text-sidebar-muted shrink-0" strokeWidth={1.75} />;
   }
   if (chat.type === 'PRIVATE') {
     return <Avatar name={chat.title} size="xs" />;
   }
-  return <Hash className="h-3.5 w-3.5 text-sidebar-muted shrink-0" />;
+  return <Hash className="h-3.5 w-3.5 text-sidebar-muted shrink-0" strokeWidth={1.75} />;
 }
 
 export default function ChatSidebar({
@@ -51,6 +49,7 @@ export default function ChatSidebar({
   onProviderFilterChange,
   onOpenAccounts,
   accountsCount,
+  className,
 }) {
   const [localFilter, setLocalFilter] = useState('');
   const [channelsOpen, setChannelsOpen] = useState(true);
@@ -65,12 +64,17 @@ export default function ChatSidebar({
   const dmChats = filtered.filter((c) => c.type === 'PRIVATE');
 
   return (
-    <aside className="w-64 lg:w-72 shrink-0 bg-sidebar text-sidebar-foreground border-r border-sidebar-border flex flex-col select-none">
+    <aside
+      className={cn(
+        'w-full md:w-68 lg:w-72 shrink-0 bg-sidebar text-sidebar-foreground border-r border-sidebar-border flex flex-col select-none',
+        className
+      )}
+    >
       {/* Workspace Header */}
       <div className="h-12 px-4 flex items-center justify-between border-b border-sidebar-border shrink-0">
         <div className="min-w-0">
-          <div className="text-sm font-bold text-white truncate">Workspace</div>
-          <div className="text-[11px] text-sidebar-muted">
+          <div className="text-sm font-semibold tracking-tight text-foreground truncate">Чаты</div>
+          <div className="text-[11px] text-sidebar-muted tabular-nums">
             {accountsCount} {accountsCount === 1 ? 'аккаунт' : 'аккаунтов'}
           </div>
         </div>
@@ -78,9 +82,9 @@ export default function ChatSidebar({
           <button
             type="button"
             onClick={onOpenAccounts}
-            className="h-7 w-7 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+            className="h-7 w-7 rounded-lg border border-border bg-background hover:bg-muted text-foreground flex items-center justify-center transition active:scale-[0.98] cursor-pointer"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4" strokeWidth={1.75} />
           </button>
         </Tooltip>
       </div>
@@ -88,17 +92,17 @@ export default function ChatSidebar({
       {/* Find channel & provider tabs */}
       <div className="p-3 space-y-2.5 border-b border-sidebar-border shrink-0">
         <div className="relative flex items-center">
-          <Search className="h-3.5 w-3.5 text-sidebar-muted absolute left-2.5 pointer-events-none" />
+          <Search className="h-3.5 w-3.5 text-sidebar-muted absolute left-2.5 pointer-events-none" strokeWidth={1.75} />
           <input
             type="text"
             value={localFilter}
             onChange={(e) => setLocalFilter(e.target.value)}
             placeholder="Найти чат..."
-            className="w-full h-8 rounded-md bg-white/8 border border-white/10 pl-8 pr-2.5 text-xs text-white placeholder:text-sidebar-muted outline-none focus:bg-white/12 focus:border-white/25 transition"
+            className="w-full h-8 rounded-lg bg-background border border-border pl-8 pr-2.5 text-xs text-foreground placeholder:text-sidebar-muted outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition"
           />
         </div>
 
-        <div className="grid grid-cols-4 gap-1 rounded-md bg-black/20 p-0.5">
+        <div className="grid grid-cols-4 gap-1 rounded-lg bg-muted p-0.5">
           {PROVIDERS.map((p) => {
             const active = providerFilter === p.id;
             return (
@@ -107,10 +111,10 @@ export default function ChatSidebar({
                 type="button"
                 onClick={() => onProviderFilterChange(p.id)}
                 className={cn(
-                  'py-1 rounded text-[11px] font-medium transition cursor-pointer',
+                  'py-1 rounded-md text-[11px] font-medium transition cursor-pointer',
                   active
-                    ? 'bg-white/18 text-white shadow-xs'
-                    : 'text-sidebar-muted hover:text-white'
+                    ? 'bg-background text-foreground shadow-2xs'
+                    : 'text-sidebar-muted hover:text-foreground'
                 )}
               >
                 {p.short}
@@ -127,13 +131,17 @@ export default function ChatSidebar({
           <button
             type="button"
             onClick={() => setChannelsOpen((v) => !v)}
-            className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-semibold tracking-wider uppercase text-sidebar-muted hover:text-white transition cursor-pointer"
+            className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-sidebar-muted hover:text-foreground transition cursor-pointer"
           >
             <span className="flex items-center gap-1">
-              {channelsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              {channelsOpen ? (
+                <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
+              ) : (
+                <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
+              )}
               Каналы и почта
             </span>
-            <span className="text-[10px] opacity-75">{channelChats.length}</span>
+            <span className="text-[10px] tabular-nums opacity-75">{channelChats.length}</span>
           </button>
 
           {channelsOpen && (
@@ -155,13 +163,17 @@ export default function ChatSidebar({
           <button
             type="button"
             onClick={() => setDmsOpen((v) => !v)}
-            className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-semibold tracking-wider uppercase text-sidebar-muted hover:text-white transition cursor-pointer"
+            className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-sidebar-muted hover:text-foreground transition cursor-pointer"
           >
             <span className="flex items-center gap-1">
-              {dmsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              {dmsOpen ? (
+                <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
+              ) : (
+                <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
+              )}
               Личные сообщения
             </span>
-            <span className="text-[10px] opacity-75">{dmChats.length}</span>
+            <span className="text-[10px] tabular-nums opacity-75">{dmChats.length}</span>
           </button>
 
           {dmsOpen && (
@@ -180,7 +192,7 @@ export default function ChatSidebar({
 
         {filtered.length === 0 && (
           <div className="px-3 py-6 text-center text-xs text-sidebar-muted">
-            <MessageSquare className="h-5 w-5 mx-auto mb-1.5 opacity-40" />
+            <MessageSquare className="h-5 w-5 mx-auto mb-1.5 opacity-40" strokeWidth={1.75} />
             Чаты не найдены
           </div>
         )}
@@ -191,9 +203,9 @@ export default function ChatSidebar({
         <button
           type="button"
           onClick={onOpenAccounts}
-          className="w-full flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium text-sidebar-muted hover:text-white hover:bg-white/8 transition cursor-pointer"
+          className="w-full flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium text-sidebar-muted hover:text-foreground hover:bg-muted transition cursor-pointer"
         >
-          <Plus className="h-3.5 w-3.5" />
+          <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
           Добавить аккаунт
         </button>
       </div>
@@ -207,10 +219,10 @@ function ChatRow({ chat, active, onSelect }) {
       type="button"
       onClick={onSelect}
       className={cn(
-        'w-full flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] transition cursor-pointer group',
+        'w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition cursor-pointer group',
         active
-          ? 'bg-sidebar-accent text-white font-medium'
-          : 'text-sidebar-foreground/85 hover:bg-white/8 hover:text-white'
+          ? 'bg-sidebar-accent text-accent-foreground font-medium'
+          : 'text-sidebar-foreground hover:bg-muted/80'
       )}
     >
       <div className="flex items-center gap-2 min-w-0">
@@ -227,7 +239,7 @@ function ChatRow({ chat, active, onSelect }) {
         <span className="truncate">{chat.title}</span>
       </div>
       <span
-        className="shrink-0 flex items-center gap-1 text-[10px] text-sidebar-muted group-hover:text-white/80"
+        className="shrink-0 flex items-center gap-1 text-[10px] text-sidebar-muted"
         title={chat.provider}
       >
         <span className={cn('h-1.5 w-1.5 rounded-full', PROVIDER_DOT[chat.provider] || 'bg-zinc-400')} />

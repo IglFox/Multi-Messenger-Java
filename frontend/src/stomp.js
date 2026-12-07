@@ -34,10 +34,13 @@ export function createStompClient(token, { onMessage, onAccountStatus, onPresenc
         }
       });
     },
-    onStompError: () => {
+    onStompError: (frame) => {
       onConnectChange?.(false);
-      client.deactivate();
-      onAuthError?.();
+      const errText = `${frame?.headers?.message || ''} ${frame?.body || ''}`;
+      if (/401|unauth|jwt|expired|denied/i.test(errText)) {
+        client.deactivate();
+        onAuthError?.();
+      }
     },
     onDisconnect: () => onConnectChange?.(false),
     onWebSocketClose: () => onConnectChange?.(false),

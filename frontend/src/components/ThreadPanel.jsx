@@ -46,9 +46,9 @@ export default function ThreadPanel({
   const rootAuthor = resolveSenderName(rootMessage, chatTitle, chatType, currentUsername);
 
   return (
-    <aside className="w-80 lg:w-96 shrink-0 border-l border-border bg-background flex flex-col">
+    <aside className="w-full lg:w-96 shrink-0 border-l border-border bg-background flex flex-col">
       {/* Thread Header */}
-      <div className="h-13 px-4 border-b border-border flex items-center justify-between shrink-0">
+      <div className="h-12 px-4 border-b border-border flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <MessageSquareText className="h-4 w-4 text-primary shrink-0" />
           <span className="text-sm font-bold text-foreground">Thread</span>

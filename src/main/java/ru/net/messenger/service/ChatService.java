@@ -145,7 +145,11 @@ public class ChatService {
         }
         Thread.startVirtualThread(() -> {
             try {
-                for (ExternalChat ext : externalChats) {
+                for (int i = 0; i < externalChats.size(); i++) {
+                    if (i > 0) {
+                        Thread.sleep(BACKFILL_DELAY_MS);
+                    }
+                    ExternalChat ext = externalChats.get(i);
                     Chat savedChat = transactionTemplate.execute(status ->
                             chatRepository.findByConnectedAccountIdAndExternalChatId(account.getId(), ext.externalChatId())
                                     .orElse(null)

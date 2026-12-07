@@ -121,7 +121,17 @@ public class TelegramConnector extends AbstractMessengerConnector {
                     .get(15, TimeUnit.SECONDS);
 
             List<ExternalChat> result = new ArrayList<>();
-            for (long chatId : chats.chatIds) {
+            boolean skipAvatars = false;
+            for (int i = 0; i < chats.chatIds.length; i++) {
+                if (i > 0) {
+                    try {
+                        Thread.sleep(150);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+                long chatId = chats.chatIds[i];
                 TdApi.Chat tdChat = client.send(new TdApi.GetChat(chatId)).get(10, TimeUnit.SECONDS);
                 ChatType type = (tdChat.type instanceof TdApi.ChatTypePrivate)
                         ? ChatType.PRIVATE
@@ -129,9 +139,19 @@ public class TelegramConnector extends AbstractMessengerConnector {
                 Instant lastAt = tdChat.lastMessage != null
                         ? Instant.ofEpochSecond(tdChat.lastMessage.date)
                         : null;
-                String avatarPath = tdChat.photo != null
-                        ? mapper.downloadAvatar(client, tdChat.photo.small, "tg-chat-" + account.getId() + "-" + tdChat.id, fileService)
-                        : null;
+                String avatarPath = null;
+                if (!skipAvatars && tdChat.photo != null) {
+                    try {
+                        avatarPath = mapper.downloadAvatar(client, tdChat.photo.small, "tg-chat-" + account.getId() + "-" + tdChat.id, fileService);
+                    } catch (Exception e) {
+                        if (TelegramMapper.isFloodWait(e)) {
+                            skipAvatars = true;
+                            log.warn("Telegram FLOOD_WAIT during avatar sync for account {}, skipping remaining avatars", account.getId());
+                        } else {
+                            log.debug("Failed to download Telegram avatar for chat {}: {}", tdChat.id, e.getMessage());
+                        }
+                    }
+                }
                 PresenceInfo presence = new PresenceInfo(null, null);
                 if (tdChat.type instanceof TdApi.ChatTypePrivate priv) {
                     try {
