@@ -266,7 +266,7 @@ public class MessageService {
             String memberName = (ext.senderName() != null && !ext.senderName().isBlank())
                     ? ext.senderName()
                     : event.chatTitle();
-            ChatMember senderMember = ensureMember(chatInfo.chatId(), memberExtId, memberName, event.chatTitle());
+            ChatMember senderMember = ensureMember(chatInfo.chatId(), memberExtId, memberName, event.chatTitle(), ext.senderAvatarPath());
 
             PersistedMessage persisted = null;
             try {
@@ -331,6 +331,7 @@ public class MessageService {
                                 finalDto.externalMessageId(),
                                 finalDto.provider(),
                                 finalDto.senderName(),
+                                finalDto.senderAvatarUrl(),
                                 finalDto.subject(),
                                 finalDto.body(),
                                 finalDto.direction(),
@@ -367,7 +368,7 @@ public class MessageService {
             ChatMember senderMember = null;
             if (extMsg.senderExternalId() != null || extMsg.senderName() != null) {
                 String extUserId = extMsg.senderExternalId() != null ? extMsg.senderExternalId() : extMsg.senderName();
-                senderMember = ensureMember(savedChat.getId(), extUserId, extMsg.senderName(), null);
+                senderMember = ensureMember(savedChat.getId(), extUserId, extMsg.senderName(), null, extMsg.senderAvatarPath());
             }
             ChatMember finalSender = senderMember;
             try {
@@ -445,13 +446,20 @@ public class MessageService {
         }
     }
 
-    private ChatMember ensureMember(Long chatId, String externalUserId, String displayName, String fallbackChatTitle) {
+    private ChatMember ensureMember(
+            Long chatId,
+            String externalUserId,
+            String displayName,
+            String fallbackChatTitle,
+            String avatarPath
+    ) {
         String raw = (displayName != null && !displayName.isBlank()) ? displayName : externalUserId;
         String safeName = raw.length() > 150 ? raw.substring(0, 150) : raw;
         try {
             return transactionTemplate.execute(status -> {
                 ChatMember existing = chatMemberRepository.findByChatIdAndExternalUserId(chatId, externalUserId).orElse(null);
                 if (existing != null) {
+                    boolean changed = false;
                     String current = existing.getDisplayName();
                     boolean isPlaceholder = current == null || current.isBlank()
                             || current.equals(externalUserId)
@@ -460,14 +468,22 @@ public class MessageService {
                     boolean hasRealName = !safeName.equals(externalUserId)
                             && !safeName.startsWith("Telegram #")
                             && (fallbackChatTitle == null || !safeName.equals(fallbackChatTitle));
-                    if (isPlaceholder && hasRealName) {
+                    if (hasRealName && (isPlaceholder || !safeName.equals(current))) {
                         existing.setDisplayName(safeName);
-                        return chatMemberRepository.save(existing);
+                        changed = true;
                     }
-                    return existing;
+                    if (avatarPath != null && !avatarPath.isBlank() && !avatarPath.equals(existing.getAvatarPath())) {
+                        existing.setAvatarPath(avatarPath);
+                        changed = true;
+                    }
+                    return changed ? chatMemberRepository.save(existing) : existing;
                 }
                 Chat chat = chatRepository.getReferenceById(chatId);
-                return chatMemberRepository.save(new ChatMember(chat, externalUserId, safeName, null));
+                ChatMember member = new ChatMember(chat, externalUserId, safeName, null);
+                if (avatarPath != null && !avatarPath.isBlank()) {
+                    member.setAvatarPath(avatarPath);
+                }
+                return chatMemberRepository.save(member);
             });
         } catch (DataIntegrityViolationException e) {
             return transactionTemplate.execute(status ->

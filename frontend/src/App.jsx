@@ -13,6 +13,23 @@ import ThreadPanel from './components/ThreadPanel.jsx';
 import { TooltipProvider } from './components/ui/tooltip.jsx';
 import { Badge, providerBadgeVariant } from './components/ui/badge.jsx';
 import { Button } from './components/ui/button.jsx';
+import { Avatar } from './components/ui/avatar.jsx';
+
+function formatPresenceLabel(status, lastSeenAt) {
+  if (!status || status === 'UNKNOWN') return null;
+  if (status === 'ONLINE') return 'онлайн';
+  if (status === 'AWAY') return 'отошёл';
+  if (status === 'DND') return 'не беспокоить';
+  if (status === 'RECENTLY') return 'недавно в сети';
+  if (status === 'OFFLINE') {
+    if (lastSeenAt) {
+      const d = new Date(lastSeenAt);
+      return `был(а) в сети ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    }
+    return 'не в сети';
+  }
+  return null;
+}
 
 export default function App() {
   const [auth, setAuth] = useState(() => getSavedAuth());
@@ -141,6 +158,21 @@ export default function App() {
       onAuthError: handleLogout,
       onAccountStatus: () => {
         api.listAccounts().then(setAccounts).catch(() => {});
+      },
+      onPresence: (evt) => {
+        if (!evt?.chatId) return;
+        setAllChats((prev) =>
+          prev.map((c) =>
+            c.id === evt.chatId
+              ? { ...c, presenceStatus: evt.presenceStatus, lastSeenAt: evt.lastSeenAt ?? c.lastSeenAt }
+              : c
+          )
+        );
+        setSelectedChat((prev) =>
+          prev && prev.id === evt.chatId
+            ? { ...prev, presenceStatus: evt.presenceStatus, lastSeenAt: evt.lastSeenAt ?? prev.lastSeenAt }
+            : prev
+        );
       },
       onMessage: (incoming) => {
         if (incoming.chatId === selectedChatIdRef.current) {
@@ -393,20 +425,37 @@ export default function App() {
               <>
                 <header className="h-13 border-b border-border px-5 flex items-center justify-between shrink-0 bg-card">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    {selectedChat.type === 'EMAIL_THREAD' ? (
+                    {selectedChat.type === 'PRIVATE' || selectedChat.avatarUrl ? (
+                      <Avatar
+                        name={selectedChat.title}
+                        src={selectedChat.avatarUrl}
+                        status={selectedChat.type === 'PRIVATE' ? selectedChat.presenceStatus : null}
+                        size="sm"
+                      />
+                    ) : selectedChat.type === 'EMAIL_THREAD' ? (
                       <Mail className="h-4 w-4 text-muted-foreground shrink-0" />
                     ) : (
                       <Hash className="h-4 w-4 text-muted-foreground shrink-0" />
                     )}
-                    <h2 className="text-sm font-bold text-foreground truncate">
-                      {selectedChat.title}
-                    </h2>
-                    <Badge variant={providerBadgeVariant(selectedChat.provider)}>
-                      {selectedChat.provider}
-                    </Badge>
-                    <span className="hidden sm:inline text-[11px] text-muted-foreground">
-                      {selectedChat.type}
-                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-sm font-bold text-foreground truncate">
+                          {selectedChat.title}
+                        </h2>
+                        <Badge variant={providerBadgeVariant(selectedChat.provider)}>
+                          {selectedChat.provider}
+                        </Badge>
+                      </div>
+                      {selectedChat.type === 'PRIVATE' && formatPresenceLabel(selectedChat.presenceStatus, selectedChat.lastSeenAt) ? (
+                        <p className="text-[11px] text-muted-foreground">
+                          {formatPresenceLabel(selectedChat.presenceStatus, selectedChat.lastSeenAt)}
+                        </p>
+                      ) : (
+                        <p className="hidden sm:block text-[11px] text-muted-foreground">
+                          {selectedChat.type}
+                        </p>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-2">

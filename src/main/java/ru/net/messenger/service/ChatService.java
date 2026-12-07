@@ -216,6 +216,15 @@ public class ChatService {
                 .orElseGet(() -> new Chat(account, ext.externalChatId(), ext.type(), ext.title()));
         chat.setType(ext.type());
         chat.setTitle(ext.title());
+        if (ext.avatarPath() != null && !ext.avatarPath().isBlank()) {
+            chat.setAvatarPath(ext.avatarPath());
+        }
+        if (ext.presenceStatus() != null) {
+            chat.setPresenceStatus(ext.presenceStatus());
+        }
+        if (ext.lastSeenAt() != null) {
+            chat.setLastSeenAt(ext.lastSeenAt());
+        }
         if (ext.lastMessageAt() != null
                 && (chat.getLastMessageAt() == null || ext.lastMessageAt().isAfter(chat.getLastMessageAt()))) {
             chat.setLastMessageAt(ext.lastMessageAt());

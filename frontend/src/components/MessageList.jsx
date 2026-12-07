@@ -226,7 +226,7 @@ export default function MessageList({
                 {/* Left column: Avatar or compact timestamp */}
                 <div className="w-9 shrink-0 flex justify-center">
                   {!grouped ? (
-                    <Avatar name={displayName} size="md" className="mt-0.5" />
+                    <Avatar name={displayName} src={msg.senderAvatarUrl} size="md" className="mt-0.5" />
                   ) : (
                     <span className="opacity-0 group-hover:opacity-100 text-[10px] text-muted-foreground pt-1 select-none">
                       {timeStr}

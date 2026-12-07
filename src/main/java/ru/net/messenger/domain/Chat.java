@@ -12,6 +12,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import ru.net.messenger.domain.enums.ChatType;
+import ru.net.messenger.domain.enums.PresenceStatus;
 
 import java.time.Instant;
 
@@ -39,6 +40,16 @@ public class Chat {
 
     @Column(name = "last_message_at")
     private Instant lastMessageAt;
+
+    @Column(name = "avatar_path", length = 500)
+    private String avatarPath;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "presence_status", length = 20)
+    private PresenceStatus presenceStatus;
+
+    @Column(name = "last_seen_at")
+    private Instant lastSeenAt;
 
     protected Chat() {
     }
@@ -84,5 +95,29 @@ public class Chat {
 
     public void setLastMessageAt(Instant lastMessageAt) {
         this.lastMessageAt = lastMessageAt;
+    }
+
+    public String getAvatarPath() {
+        return avatarPath;
+    }
+
+    public void setAvatarPath(String avatarPath) {
+        this.avatarPath = avatarPath;
+    }
+
+    public PresenceStatus getPresenceStatus() {
+        return presenceStatus;
+    }
+
+    public void setPresenceStatus(PresenceStatus presenceStatus) {
+        this.presenceStatus = presenceStatus;
+    }
+
+    public Instant getLastSeenAt() {
+        return lastSeenAt;
+    }
+
+    public void setLastSeenAt(Instant lastSeenAt) {
+        this.lastSeenAt = lastSeenAt;
     }
 }

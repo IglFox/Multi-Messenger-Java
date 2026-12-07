@@ -6,6 +6,7 @@ import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.enums.AccountStatus;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.MessageDirection;
+import ru.net.messenger.domain.enums.PresenceStatus;
 import ru.net.messenger.domain.enums.ProviderType;
 
 import java.nio.file.Path;
@@ -160,8 +161,14 @@ public interface MessengerConnector {
             String externalChatId,
             ChatType type,
             String title,
-            Instant lastMessageAt
+            Instant lastMessageAt,
+            String avatarPath,
+            PresenceStatus presenceStatus,
+            Instant lastSeenAt
     ) {
+        public ExternalChat(String externalChatId, ChatType type, String title, Instant lastMessageAt) {
+            this(externalChatId, type, title, lastMessageAt, null, null, null);
+        }
     }
 
     record ExternalMessage(
@@ -174,7 +181,8 @@ public interface MessengerConnector {
             Instant sentAt,
             String replyToExternalId,
             String threadRootExternalId,
-            String replyPreview
+            String replyPreview,
+            String senderAvatarPath
     ) {
         public ExternalMessage(
                 String externalMessageId,
@@ -185,7 +193,22 @@ public interface MessengerConnector {
                 MessageDirection direction,
                 Instant sentAt
         ) {
-            this(externalMessageId, senderExternalId, senderName, subject, body, direction, sentAt, null, null, null);
+            this(externalMessageId, senderExternalId, senderName, subject, body, direction, sentAt, null, null, null, null);
+        }
+
+        public ExternalMessage(
+                String externalMessageId,
+                String senderExternalId,
+                String senderName,
+                String subject,
+                String body,
+                MessageDirection direction,
+                Instant sentAt,
+                String replyToExternalId,
+                String threadRootExternalId,
+                String replyPreview
+        ) {
+            this(externalMessageId, senderExternalId, senderName, subject, body, direction, sentAt, replyToExternalId, threadRootExternalId, replyPreview, null);
         }
     }
 }

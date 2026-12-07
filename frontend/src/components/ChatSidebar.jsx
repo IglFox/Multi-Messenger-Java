@@ -214,7 +214,16 @@ function ChatRow({ chat, active, onSelect }) {
       )}
     >
       <div className="flex items-center gap-2 min-w-0">
-        <ChatIcon chat={chat} />
+        {chat.type === 'PRIVATE' || chat.avatarUrl ? (
+          <Avatar
+            name={chat.title}
+            src={chat.avatarUrl}
+            status={chat.type === 'PRIVATE' ? chat.presenceStatus : null}
+            size="xs"
+          />
+        ) : (
+          <ChatIcon chat={chat} />
+        )}
         <span className="truncate">{chat.title}</span>
       </div>
       <span

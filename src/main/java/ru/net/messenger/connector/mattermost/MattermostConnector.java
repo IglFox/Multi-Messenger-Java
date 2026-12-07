@@ -15,9 +15,13 @@ import ru.net.messenger.connector.IncomingMessageEvent;
 import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.MessageDirection;
+import ru.net.messenger.domain.enums.PresenceStatus;
 import ru.net.messenger.domain.enums.ProviderType;
+import ru.net.messenger.repo.ChatRepository;
 import ru.net.messenger.service.CryptoService;
+import ru.net.messenger.service.FileService;
 import ru.net.messenger.service.MessageService;
+import ru.net.messenger.service.RealtimeEventService;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -49,23 +53,40 @@ public class MattermostConnector extends AbstractMessengerConnector {
     private static final Logger log = LoggerFactory.getLogger(MattermostConnector.class);
     private static final int MAX_WS_FRAME_CHARS = 1024 * 1024;
     private static final int MAX_USER_CACHE_SIZE = 2000;
+    private static final Duration USER_CACHE_TTL = Duration.ofMinutes(5);
+
+    private record CachedMmUser(String name, String avatarPath, Instant expiresAt) {
+        boolean isValid() {
+            return Instant.now().isBefore(expiresAt);
+        }
+    }
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
     private final ApplicationEventPublisher eventPublisher;
+    private final FileService fileService;
+    private final ChatRepository chatRepository;
+    private final RealtimeEventService realtimeEventService;
     private final Map<Long, WebSocket> activeSockets = new ConcurrentHashMap<>();
     private final Map<Long, String> accountUserIds = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, String> userNameCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CachedMmUser> userNameCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> dmPeerToChannelId = new ConcurrentHashMap<>();
 
     public MattermostConnector(
             CryptoService cryptoService,
             ObjectMapper objectMapper,
-            ApplicationEventPublisher eventPublisher
+            ApplicationEventPublisher eventPublisher,
+            FileService fileService,
+            ChatRepository chatRepository,
+            RealtimeEventService realtimeEventService
     ) {
         super(cryptoService, objectMapper);
         this.eventPublisher = eventPublisher;
+        this.fileService = fileService;
+        this.chatRepository = chatRepository;
+        this.realtimeEventService = realtimeEventService;
     }
 
     @Override
@@ -103,19 +124,41 @@ public class MattermostConnector extends AbstractMessengerConnector {
         ensureWebSocketStarted(account.getId(), creds);
 
         JsonNode channels = getJson(creds, "/api/v4/users/me/channels");
+        String myMmId = getOrFetchMmUserId(account.getId(), creds);
         List<ExternalChat> result = new ArrayList<>();
         if (channels.isArray()) {
+            List<String> dmPeerIds = new ArrayList<>();
+            Map<String, String> channelToPeer = new java.util.HashMap<>();
+            for (JsonNode ch : channels) {
+                if ("D".equals(ch.path("type").asText(""))) {
+                    String peerId = extractDmPeerId(ch.path("name").asText(""), myMmId);
+                    if (peerId != null) {
+                        dmPeerIds.add(peerId);
+                        channelToPeer.put(ch.path("id").asText(), peerId);
+                        dmPeerToChannelId.put(account.getId() + ":" + peerId, ch.path("id").asText());
+                    }
+                }
+            }
+            Map<String, PresenceStatus> peerStatuses = fetchUserStatuses(creds, dmPeerIds);
+
             for (JsonNode ch : channels) {
                 String id = ch.path("id").asText();
                 String rawType = ch.path("type").asText("O");
                 ChatType type = "D".equals(rawType) ? ChatType.PRIVATE : ChatType.GROUP;
                 String title = ch.path("display_name").asText("");
+                String peerId = channelToPeer.get(id);
+                CachedMmUser peerInfo = peerId != null ? resolveUserInfo(account.getId(), creds, peerId) : null;
+                if (title.isBlank() && peerInfo != null && peerInfo.name() != null && !peerInfo.name().isBlank()) {
+                    title = peerInfo.name();
+                }
                 if (title.isBlank()) {
                     title = ch.path("name").asText("Channel " + id);
                 }
                 long lastPostAt = ch.path("last_post_at").asLong(0);
                 Instant lastAt = lastPostAt > 0 ? Instant.ofEpochMilli(lastPostAt) : null;
-                result.add(new ExternalChat(id, type, title, lastAt));
+                String avatarPath = peerInfo != null ? peerInfo.avatarPath() : null;
+                PresenceStatus status = peerId != null ? peerStatuses.get(peerId) : null;
+                result.add(new ExternalChat(id, type, title, lastAt, avatarPath, status, null));
             }
         }
         return result;
@@ -157,7 +200,9 @@ public class MattermostConnector extends AbstractMessengerConnector {
                 MessageDirection dir = senderId.equals(mmUserId)
                         ? MessageDirection.OUTGOING
                         : MessageDirection.INCOMING;
-                String senderName = resolveUserName(account.getId(), creds, senderId);
+                CachedMmUser senderInfo = resolveUserInfo(account.getId(), creds, senderId);
+                String senderName = senderInfo != null ? senderInfo.name() : null;
+                String senderAvatar = senderInfo != null ? senderInfo.avatarPath() : null;
                 String rootId = post.path("root_id").asText("");
                 String replyTo = rootId.isBlank() ? null : rootId;
                 String preview = null;
@@ -177,7 +222,8 @@ public class MattermostConnector extends AbstractMessengerConnector {
                         Instant.ofEpochMilli(post.path("create_at").asLong(System.currentTimeMillis())),
                         replyTo,
                         replyTo,
-                        preview
+                        preview,
+                        senderAvatar
                 ));
             }
         }
@@ -357,7 +403,12 @@ public class MattermostConnector extends AbstractMessengerConnector {
     private void handleWsMessage(Long accountId, MattermostCredentials creds, String rawJson) {
         try {
             JsonNode event = objectMapper().readTree(rawJson);
-            if (!"posted".equals(event.path("event").asText())) {
+            String eventType = event.path("event").asText();
+            if ("status_change".equals(eventType)) {
+                handleStatusChangeEvent(accountId, event.path("data"));
+                return;
+            }
+            if (!"posted".equals(eventType)) {
                 return;
             }
             String postJson = event.path("data").path("post").asText(null);
@@ -373,7 +424,9 @@ public class MattermostConnector extends AbstractMessengerConnector {
 
             String rootId = post.path("root_id").asText("");
             String replyTo = rootId.isBlank() ? null : rootId;
-            String senderName = resolveUserName(accountId, creds, senderId);
+            CachedMmUser senderInfo = resolveUserInfo(accountId, creds, senderId);
+            String senderName = senderInfo != null ? senderInfo.name() : null;
+            String senderAvatar = senderInfo != null ? senderInfo.avatarPath() : null;
 
             eventPublisher.publishEvent(new IncomingMessageEvent(
                     accountId,
@@ -390,7 +443,8 @@ public class MattermostConnector extends AbstractMessengerConnector {
                             Instant.ofEpochMilli(post.path("create_at").asLong(System.currentTimeMillis())),
                             replyTo,
                             replyTo,
-                            null
+                            null,
+                            senderAvatar
                     )
             ));
         } catch (Exception e) {
@@ -398,13 +452,86 @@ public class MattermostConnector extends AbstractMessengerConnector {
         }
     }
 
-    private String resolveUserName(Long accountId, MattermostCredentials creds, String mmUserId) {
+    private void handleStatusChangeEvent(Long accountId, JsonNode data) {
+        if (data == null || data.isMissingNode()) {
+            return;
+        }
+        String mmUserId = data.path("user_id").asText("");
+        String channelId = dmPeerToChannelId.get(accountId + ":" + mmUserId);
+        if (channelId == null) {
+            return;
+        }
+        PresenceStatus status = mapMattermostStatus(data.path("status").asText(""));
+        chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, channelId).ifPresent(chat -> {
+            chat.setPresenceStatus(status);
+            chatRepository.save(chat);
+            realtimeEventService.notifyPresence(
+                    chat.getConnectedAccount().getUser().getId(),
+                    chat.getId(),
+                    status,
+                    chat.getLastSeenAt()
+            );
+        });
+    }
+
+    private String extractDmPeerId(String channelName, String myMmId) {
+        if (channelName == null || !channelName.contains("__") || myMmId == null) {
+            return null;
+        }
+        String[] parts = channelName.split("__");
+        if (parts.length != 2) {
+            return null;
+        }
+        if (parts[0].equals(myMmId)) {
+            return parts[1];
+        }
+        if (parts[1].equals(myMmId)) {
+            return parts[0];
+        }
+        return null;
+    }
+
+    private Map<String, PresenceStatus> fetchUserStatuses(MattermostCredentials creds, List<String> userIds) {
+        Map<String, PresenceStatus> statuses = new java.util.HashMap<>();
+        if (userIds == null || userIds.isEmpty()) {
+            return statuses;
+        }
+        try {
+            JsonNode arr = postJson(creds, "/api/v4/users/status/ids", userIds);
+            if (arr.isArray()) {
+                for (JsonNode node : arr) {
+                    String uid = node.path("user_id").asText("");
+                    if (!uid.isBlank()) {
+                        statuses.put(uid, mapMattermostStatus(node.path("status").asText("")));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Failed to fetch Mattermost user statuses: {}", e.getMessage());
+        }
+        return statuses;
+    }
+
+    private PresenceStatus mapMattermostStatus(String status) {
+        if (status == null) {
+            return PresenceStatus.UNKNOWN;
+        }
+        return switch (status.toLowerCase(java.util.Locale.ROOT)) {
+            case "online" -> PresenceStatus.ONLINE;
+            case "away" -> PresenceStatus.AWAY;
+            case "dnd" -> PresenceStatus.DND;
+            case "offline" -> PresenceStatus.OFFLINE;
+            default -> PresenceStatus.UNKNOWN;
+        };
+    }
+
+    private CachedMmUser resolveUserInfo(Long accountId, MattermostCredentials creds, String mmUserId) {
         if (mmUserId == null || mmUserId.isBlank()) {
             return null;
         }
         String cacheKey = (accountId != null ? accountId : "0") + ":" + mmUserId;
-        String cached = userNameCache.get(cacheKey);
-        if (cached != null) {
+        CachedMmUser cached = userNameCache.get(cacheKey);
+        if (cached != null && cached.isValid()) {
             return cached;
         }
         try {
@@ -413,15 +540,40 @@ public class MattermostConnector extends AbstractMessengerConnector {
             String fullName = (user.path("first_name").asText("") + " " + user.path("last_name").asText("")).trim();
             String username = user.path("username").asText("").trim();
             String resolved = !nickname.isEmpty() ? nickname : (!fullName.isEmpty() ? fullName : username);
-            if (!resolved.isEmpty()) {
+            String avatarPath = downloadUserAvatar(accountId, creds, mmUserId);
+            if (!resolved.isEmpty() || avatarPath != null) {
                 if (userNameCache.size() >= MAX_USER_CACHE_SIZE) {
                     userNameCache.clear();
                 }
-                userNameCache.put(cacheKey, resolved);
-                return resolved;
+                CachedMmUser entry = new CachedMmUser(
+                        resolved.isEmpty() ? null : resolved,
+                        avatarPath,
+                        Instant.now().plus(USER_CACHE_TTL)
+                );
+                userNameCache.put(cacheKey, entry);
+                return entry;
             }
         } catch (Exception e) {
             log.debug("Failed to resolve Mattermost user {}: {}", mmUserId, e.getMessage());
+        }
+        return cached;
+    }
+
+    private String downloadUserAvatar(Long accountId, MattermostCredentials creds, String mmUserId) {
+        try {
+            ConnectorNetworkGuard.validateHttpUrl(creds.serverUrl(), "Mattermost");
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(creds.serverUrl() + "/api/v4/users/" + mmUserId + "/image"))
+                    .header("Authorization", "Bearer " + creds.accessToken())
+                    .timeout(Duration.ofSeconds(5))
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
+                return fileService.saveAvatarBytes("mm-" + (accountId != null ? accountId : "0") + "-" + mmUserId, resp.body());
+            }
+        } catch (Exception e) {
+            log.debug("Failed to download Mattermost avatar for {}: {}", mmUserId, e.getMessage());
         }
         return null;
     }

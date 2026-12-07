@@ -8,7 +8,12 @@ import org.springframework.stereotype.Component;
 import ru.net.messenger.connector.MessengerConnector.ExternalMessage;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.MessageDirection;
+import ru.net.messenger.domain.enums.PresenceStatus;
+import ru.net.messenger.service.FileService;
 
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
@@ -19,20 +24,35 @@ import java.util.concurrent.TimeUnit;
 public class TelegramMapper {
 
     private static final Logger log = LoggerFactory.getLogger(TelegramMapper.class);
+    private static final Duration CACHE_TTL = Duration.ofMinutes(5);
 
-    private final ConcurrentHashMap<Long, ChatMeta> chatMetaCache = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, String> senderNameCache = new ConcurrentHashMap<>();
-
-    public void cacheChatMeta(long chatId, String title, ChatType type) {
-        if (title != null && !title.isBlank()) {
-            chatMetaCache.put(chatId, new ChatMeta(title, type));
+    private record CachedEntry<T>(T value, Instant expiresAt) {
+        boolean isValid() {
+            return Instant.now().isBefore(expiresAt);
         }
     }
 
+    private final ConcurrentHashMap<Long, CachedEntry<ChatMeta>> chatMetaCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CachedEntry<String>> senderNameCache = new ConcurrentHashMap<>();
+
+    public void cacheChatMeta(long chatId, String title, ChatType type) {
+        if (title != null && !title.isBlank()) {
+            chatMetaCache.put(chatId, new CachedEntry<>(new ChatMeta(title, type), Instant.now().plus(CACHE_TTL)));
+        }
+    }
+
+    public void invalidateChatMeta(long chatId) {
+        chatMetaCache.remove(chatId);
+    }
+
+    public void invalidateUser(long userId) {
+        senderNameCache.remove("u:" + userId);
+    }
+
     public ChatMeta resolveChatMeta(SimpleTelegramClient client, long chatId) {
-        ChatMeta cached = chatMetaCache.get(chatId);
-        if (cached != null) {
-            return cached;
+        CachedEntry<ChatMeta> cached = chatMetaCache.get(chatId);
+        if (cached != null && cached.isValid()) {
+            return cached.value();
         }
         ChatType fallbackType = chatId < 0 ? ChatType.GROUP : ChatType.PRIVATE;
         if (client == null) {
@@ -45,7 +65,7 @@ public class TelegramMapper {
                         ? ChatType.PRIVATE
                         : ChatType.GROUP;
                 ChatMeta meta = new ChatMeta(tdChat.title, resolvedType);
-                chatMetaCache.put(chatId, meta);
+                chatMetaCache.put(chatId, new CachedEntry<>(meta, Instant.now().plus(CACHE_TTL)));
                 return meta;
             }
         } catch (Exception ignored) {
@@ -69,9 +89,9 @@ public class TelegramMapper {
         }
         if (senderId instanceof TdApi.MessageSenderUser u) {
             String cacheKey = "u:" + u.userId;
-            String cached = senderNameCache.get(cacheKey);
-            if (cached != null) {
-                return cached;
+            CachedEntry<String> cached = senderNameCache.get(cacheKey);
+            if (cached != null && cached.isValid()) {
+                return cached.value();
             }
             if (client == null) {
                 return null;
@@ -89,7 +109,7 @@ public class TelegramMapper {
                         name = user.usernames.activeUsernames[0];
                     }
                     if (!name.isBlank()) {
-                        senderNameCache.put(cacheKey, name);
+                        senderNameCache.put(cacheKey, new CachedEntry<>(name, Instant.now().plus(CACHE_TTL)));
                         return name;
                     }
                 }
@@ -100,9 +120,9 @@ public class TelegramMapper {
         }
         if (senderId instanceof TdApi.MessageSenderChat c) {
             String cacheKey = "c:" + c.chatId;
-            String cached = senderNameCache.get(cacheKey);
-            if (cached != null) {
-                return cached;
+            CachedEntry<String> cached = senderNameCache.get(cacheKey);
+            if (cached != null && cached.isValid()) {
+                return cached.value();
             }
             if (client == null) {
                 return null;
@@ -110,7 +130,7 @@ public class TelegramMapper {
             try {
                 TdApi.Chat chat = client.send(new TdApi.GetChat(c.chatId)).get(5, TimeUnit.SECONDS);
                 if (chat != null && chat.title != null && !chat.title.isBlank()) {
-                    senderNameCache.put(cacheKey, chat.title);
+                    senderNameCache.put(cacheKey, new CachedEntry<>(chat.title, Instant.now().plus(CACHE_TTL)));
                     return chat.title;
                 }
             } catch (Exception e) {
@@ -181,6 +201,54 @@ public class TelegramMapper {
                 null,
                 null
         );
+    }
+
+    public String downloadAvatar(
+            SimpleTelegramClient client,
+            TdApi.File photoFile,
+            String avatarKey,
+            FileService fileService
+    ) {
+        if (client == null || photoFile == null || fileService == null) {
+            return null;
+        }
+        try {
+            TdApi.File file = photoFile;
+            if (file.local == null || !file.local.isDownloadingCompleted
+                    || file.local.path == null || file.local.path.isBlank()) {
+                file = client.send(new TdApi.DownloadFile(photoFile.id, 1, 0, 0, true))
+                        .get(5, TimeUnit.SECONDS);
+            }
+            if (file != null && file.local != null && file.local.isDownloadingCompleted
+                    && file.local.path != null && !file.local.path.isBlank()) {
+                return fileService.copyAvatarFile(avatarKey, Path.of(file.local.path));
+            }
+        } catch (Exception e) {
+            log.debug("Failed to download Telegram avatar {}: {}", avatarKey, e.getMessage());
+        }
+        return null;
+    }
+
+    public PresenceInfo mapUserStatus(TdApi.UserStatus status) {
+        if (status instanceof TdApi.UserStatusOnline) {
+            return new PresenceInfo(PresenceStatus.ONLINE, null);
+        }
+        if (status instanceof TdApi.UserStatusOffline offline) {
+            Instant seen = offline.wasOnline > 0 ? Instant.ofEpochSecond(offline.wasOnline) : null;
+            return new PresenceInfo(PresenceStatus.OFFLINE, seen);
+        }
+        if (status instanceof TdApi.UserStatusRecently) {
+            return new PresenceInfo(PresenceStatus.RECENTLY, null);
+        }
+        if (status instanceof TdApi.UserStatusLastWeek
+                || status instanceof TdApi.UserStatusLastMonth
+                || status instanceof TdApi.UserStatusEmpty) {
+            return new PresenceInfo(PresenceStatus.OFFLINE, null);
+        }
+        return new PresenceInfo(PresenceStatus.UNKNOWN, null);
+    }
+
+    public record PresenceInfo(PresenceStatus status, Instant lastSeenAt) {
     }
 
     public record ChatMeta(String title, ChatType type) {

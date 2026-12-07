@@ -13,11 +13,14 @@ import ru.net.messenger.connector.AbstractMessengerConnector;
 import ru.net.messenger.connector.IncomingMessageEvent;
 import ru.net.messenger.connector.telegram.TelegramMapper.ChatMeta;
 import ru.net.messenger.connector.telegram.TelegramMapper.ExtractedTdContent;
+import ru.net.messenger.connector.telegram.TelegramMapper.PresenceInfo;
 import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.enums.AccountStatus;
 import ru.net.messenger.domain.enums.ChatType;
+import ru.net.messenger.domain.enums.PresenceStatus;
 import ru.net.messenger.domain.enums.ProviderType;
 import ru.net.messenger.service.CryptoService;
+import ru.net.messenger.service.FileService;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -42,6 +45,7 @@ public class TelegramConnector extends AbstractMessengerConnector {
 
     private final TelegramSessionManager sessionManager;
     private final TelegramMapper mapper;
+    private final FileService fileService;
     private final ApplicationEventPublisher eventPublisher;
     private final Set<Long> selfSentAttachmentIds = ConcurrentHashMap.newKeySet();
 
@@ -50,11 +54,13 @@ public class TelegramConnector extends AbstractMessengerConnector {
             ObjectMapper objectMapper,
             TelegramSessionManager sessionManager,
             TelegramMapper mapper,
+            FileService fileService,
             ApplicationEventPublisher eventPublisher
     ) {
         super(cryptoService, objectMapper);
         this.sessionManager = sessionManager;
         this.mapper = mapper;
+        this.fileService = fileService;
         this.eventPublisher = eventPublisher;
     }
 
@@ -123,8 +129,29 @@ public class TelegramConnector extends AbstractMessengerConnector {
                 Instant lastAt = tdChat.lastMessage != null
                         ? Instant.ofEpochSecond(tdChat.lastMessage.date)
                         : null;
+                String avatarPath = tdChat.photo != null
+                        ? mapper.downloadAvatar(client, tdChat.photo.small, "tg-chat-" + account.getId() + "-" + tdChat.id, fileService)
+                        : null;
+                PresenceInfo presence = new PresenceInfo(null, null);
+                if (tdChat.type instanceof TdApi.ChatTypePrivate priv) {
+                    try {
+                        TdApi.User user = client.send(new TdApi.GetUser(priv.userId)).get(5, TimeUnit.SECONDS);
+                        if (user != null) {
+                            presence = mapper.mapUserStatus(user.status);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
                 mapper.cacheChatMeta(tdChat.id, tdChat.title, type);
-                result.add(new ExternalChat(String.valueOf(tdChat.id), type, tdChat.title, lastAt));
+                result.add(new ExternalChat(
+                        String.valueOf(tdChat.id),
+                        type,
+                        tdChat.title,
+                        lastAt,
+                        avatarPath,
+                        presence.status(),
+                        presence.lastSeenAt()
+                ));
             }
             return result;
         } catch (Exception e) {

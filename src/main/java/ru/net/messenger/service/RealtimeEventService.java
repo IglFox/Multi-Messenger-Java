@@ -3,9 +3,12 @@ package ru.net.messenger.service;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import ru.net.messenger.domain.enums.AccountStatus;
+import ru.net.messenger.domain.enums.PresenceStatus;
 import ru.net.messenger.domain.enums.ProviderType;
 import ru.net.messenger.dto.MessageDto;
 
+import java.time.Instant;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -34,5 +37,13 @@ public class RealtimeEventService {
                         "status", status.name()
                 )
         );
+    }
+
+    public void notifyPresence(Long userId, Long chatId, PresenceStatus status, Instant lastSeenAt) {
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("chatId", chatId);
+        payload.put("presenceStatus", status != null ? status.name() : PresenceStatus.UNKNOWN.name());
+        payload.put("lastSeenAt", lastSeenAt);
+        messagingTemplate.convertAndSendToUser(userId.toString(), "/queue/presence", payload);
     }
 }

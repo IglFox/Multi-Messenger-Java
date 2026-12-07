@@ -31,6 +31,9 @@ public class ChatMember {
     @Column(name = "contact_handle", length = 150)
     private String contactHandle;
 
+    @Column(name = "avatar_path", length = 500)
+    private String avatarPath;
+
     protected ChatMember() {
     }
 
@@ -63,5 +66,13 @@ public class ChatMember {
 
     public String getContactHandle() {
         return contactHandle;
+    }
+
+    public String getAvatarPath() {
+        return avatarPath;
+    }
+
+    public void setAvatarPath(String avatarPath) {
+        this.avatarPath = avatarPath;
     }
 }

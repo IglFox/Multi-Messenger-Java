@@ -144,6 +144,60 @@ public class FileService {
         }
     }
 
+    public String saveAvatarBytes(String key, byte[] bytes) {
+        if (bytes == null || bytes.length == 0 || bytes.length > MAX_FILE_SIZE_BYTES) {
+            return null;
+        }
+        String safeKey = key.replaceAll("[^a-zA-Z0-9._-]", "_");
+        Path avatarsDir = uploadsDir.resolve("avatars").normalize();
+        Path target = avatarsDir.resolve(safeKey + ".img").normalize();
+        if (!target.startsWith(avatarsDir)) {
+            return null;
+        }
+        try {
+            Files.createDirectories(avatarsDir);
+            Files.write(target, bytes);
+            return target.toString();
+        } catch (IOException e) {
+            log.debug("Failed to save avatar {}: {}", safeKey, e.getMessage());
+            return null;
+        }
+    }
+
+    public String copyAvatarFile(String key, Path sourceFile) {
+        if (sourceFile == null || !Files.isRegularFile(sourceFile)) {
+            return null;
+        }
+        String safeKey = key.replaceAll("[^a-zA-Z0-9._-]", "_");
+        Path avatarsDir = uploadsDir.resolve("avatars").normalize();
+        Path target = avatarsDir.resolve(safeKey + ".img").normalize();
+        if (!target.startsWith(avatarsDir)) {
+            return null;
+        }
+        try {
+            if (Files.size(sourceFile) > MAX_FILE_SIZE_BYTES) {
+                return null;
+            }
+            Files.createDirectories(avatarsDir);
+            Files.copy(sourceFile, target, StandardCopyOption.REPLACE_EXISTING);
+            return target.toString();
+        } catch (IOException e) {
+            log.debug("Failed to copy avatar {}: {}", safeKey, e.getMessage());
+            return null;
+        }
+    }
+
+    public Resource loadAvatarResource(String avatarPath) {
+        if (avatarPath == null || avatarPath.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Avatar not found");
+        }
+        Path path = Path.of(avatarPath).toAbsolutePath().normalize();
+        if (!path.startsWith(uploadsDir) || !Files.isRegularFile(path)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Avatar file not found");
+        }
+        return new PathResource(path);
+    }
+
     public void deleteUploadedAttachment(Long attachmentId, Path storedPath) {
         if (attachmentId != null) {
             try {

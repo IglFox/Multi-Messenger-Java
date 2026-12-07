@@ -13,6 +13,7 @@ public record MessageDto(
         String externalMessageId,
         ProviderType provider,
         String senderName,
+        String senderAvatarUrl,
         String subject,
         String body,
         MessageDirection direction,
@@ -30,6 +31,11 @@ public record MessageDto(
         String sender = message.getSenderMember() != null
                 ? message.getSenderMember().getDisplayName()
                 : null;
+        String senderAvatarUrl = (message.getSenderMember() != null
+                && message.getSenderMember().getAvatarPath() != null
+                && !message.getSenderMember().getAvatarPath().isBlank())
+                ? "/api/files/members/" + message.getSenderMember().getId() + "/avatar"
+                : null;
 
         return new MessageDto(
                 message.getId(),
@@ -37,6 +43,7 @@ public record MessageDto(
                 message.getExternalMessageId(),
                 message.getChat().getConnectedAccount().getProvider(),
                 sender,
+                senderAvatarUrl,
                 message.getSubject(),
                 message.getBody(),
                 message.getDirection(),

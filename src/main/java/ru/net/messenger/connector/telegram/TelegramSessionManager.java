@@ -21,7 +21,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.enums.AccountStatus;
+import ru.net.messenger.domain.enums.PresenceStatus;
 import ru.net.messenger.domain.enums.ProviderType;
+import ru.net.messenger.repo.ChatRepository;
 import ru.net.messenger.repo.ConnectedAccountRepository;
 import ru.net.messenger.service.RealtimeEventService;
 
@@ -45,6 +47,8 @@ public class TelegramSessionManager {
     private final Path sessionsRoot;
     private final boolean useTestDc;
     private final ConnectedAccountRepository accountRepository;
+    private final ChatRepository chatRepository;
+    private final TelegramMapper mapper;
     private final RealtimeEventService realtimeEventService;
     private final TransactionTemplate transactionTemplate;
 
@@ -57,6 +61,8 @@ public class TelegramSessionManager {
 
     public TelegramSessionManager(
             ConnectedAccountRepository accountRepository,
+            ChatRepository chatRepository,
+            TelegramMapper mapper,
             RealtimeEventService realtimeEventService,
             TransactionTemplate transactionTemplate,
             @Value("${app.telegram.api-id}") int apiId,
@@ -65,6 +71,8 @@ public class TelegramSessionManager {
             @Value("${app.telegram.use-test-dc:false}") boolean useTestDc
     ) {
         this.accountRepository = accountRepository;
+        this.chatRepository = chatRepository;
+        this.mapper = mapper;
         this.realtimeEventService = realtimeEventService;
         this.transactionTemplate = transactionTemplate;
         this.apiId = apiId;
@@ -180,6 +188,16 @@ public class TelegramSessionManager {
             }
         });
         builder.addUpdateHandler(TdApi.UpdateNewMessage.class, update -> onNewMessage.accept(accountId, update.message));
+        builder.addUpdateHandler(TdApi.UpdateUserStatus.class, update -> handleUserStatusUpdate(accountId, update));
+        builder.addUpdateHandler(TdApi.UpdateUser.class, update -> {
+            if (update.user != null) {
+                mapper.invalidateUser(update.user.id);
+            }
+        });
+        builder.addUpdateHandler(TdApi.UpdateChatTitle.class, update -> {
+            mapper.invalidateChatMeta(update.chatId);
+            handleChatTitleUpdate(accountId, update.chatId, update.title);
+        });
 
         try {
             return builder.build(AuthenticationSupplier.user(phone));
@@ -201,6 +219,54 @@ public class TelegramSessionManager {
             }
         }
         return clientFactory;
+    }
+
+    private void handleUserStatusUpdate(Long accountId, TdApi.UpdateUserStatus update) {
+        if (update == null) {
+            return;
+        }
+        TelegramMapper.PresenceInfo presence = mapper.mapUserStatus(update.status);
+        try {
+            var updated = transactionTemplate.execute(tx ->
+                    chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, String.valueOf(update.userId))
+                            .map(chat -> {
+                                chat.setPresenceStatus(presence.status());
+                                if (presence.lastSeenAt() != null) {
+                                    chat.setLastSeenAt(presence.lastSeenAt());
+                                }
+                                chatRepository.save(chat);
+                                return new Object[]{chat.getId(), chat.getConnectedAccount().getUser().getId(), chat.getLastSeenAt()};
+                            })
+                            .orElse(null)
+            );
+            if (updated != null) {
+                realtimeEventService.notifyPresence(
+                        (Long) updated[1],
+                        (Long) updated[0],
+                        presence.status(),
+                        (java.time.Instant) updated[2]
+                );
+            }
+        } catch (Exception e) {
+            log.debug("Failed to handle Telegram status update for user {}: {}", update.userId, e.getMessage());
+        }
+    }
+
+    private void handleChatTitleUpdate(Long accountId, long chatId, String title) {
+        if (title == null || title.isBlank()) {
+            return;
+        }
+        try {
+            transactionTemplate.executeWithoutResult(tx ->
+                    chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, String.valueOf(chatId))
+                            .ifPresent(chat -> {
+                                chat.setTitle(title);
+                                chatRepository.save(chat);
+                            })
+            );
+        } catch (Exception e) {
+            log.debug("Failed to update Telegram chat title {}: {}", chatId, e.getMessage());
+        }
     }
 
     private void updateAccountStatus(Long accountId, AccountStatus status) {

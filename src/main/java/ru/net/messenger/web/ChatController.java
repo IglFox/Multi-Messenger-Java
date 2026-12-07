@@ -1,25 +1,34 @@
 package ru.net.messenger.web;
 
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import ru.net.messenger.domain.Chat;
 import ru.net.messenger.domain.enums.ProviderType;
 import ru.net.messenger.dto.ChatDto;
 import ru.net.messenger.service.ChatService;
+import ru.net.messenger.service.FileService;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 @RestController
 @RequestMapping("/api/chats")
 public class ChatController {
 
     private final ChatService chatService;
+    private final FileService fileService;
 
-    public ChatController(ChatService chatService) {
+    public ChatController(ChatService chatService, FileService fileService) {
         this.chatService = chatService;
+        this.fileService = fileService;
     }
 
     @GetMapping
@@ -34,5 +43,16 @@ public class ChatController {
     @GetMapping("/{id}")
     public ChatDto get(@AuthenticationPrincipal Long userId, @PathVariable Long id) {
         return chatService.getChat(userId, id);
+    }
+
+    @GetMapping("/{id}/avatar")
+    public ResponseEntity<Resource> avatar(@AuthenticationPrincipal Long userId, @PathVariable Long id) {
+        Chat chat = chatService.getOwnedChat(userId, id);
+        Resource resource = fileService.loadAvatarResource(chat.getAvatarPath());
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.maxAge(5, TimeUnit.MINUTES).cachePrivate())
+                .header("X-Content-Type-Options", "nosniff")
+                .contentType(MediaType.IMAGE_JPEG)
+                .body(resource);
     }
 }
