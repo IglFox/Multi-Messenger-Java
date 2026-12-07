@@ -6,7 +6,7 @@ spring:
 
   jpa:
     # Печатаем SQL-запросы в консоль в dev-профиле, чтобы видеть работу ORM
-    show-sql: true
+    show-sql: false
     properties:
       hibernate:
         format_sql: true

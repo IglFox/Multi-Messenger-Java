@@ -42,6 +42,7 @@ app:
     api-id: ${TELEGRAM_API_ID:0}
     api-hash: ${TELEGRAM_API_HASH:}
     sessions-dir: ./tdlib-sessions
+    use-test-dc: ${TELEGRAM_USE_TEST_DC:false}
   storage:
     uploads-dir: ./uploads
 

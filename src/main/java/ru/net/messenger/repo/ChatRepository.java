@@ -23,5 +23,7 @@ public interface ChatRepository extends JpaRepository<Chat, Long> {
 
     Optional<Chat> findByConnectedAccountIdAndExternalChatId(Long connectedAccountId, String externalChatId);
 
+    List<Chat> findAllByConnectedAccountIdAndTitleStartingWith(Long connectedAccountId, String prefix);
+
     Optional<Chat> findByIdAndConnectedAccountUserId(Long chatId, Long userId);
 }

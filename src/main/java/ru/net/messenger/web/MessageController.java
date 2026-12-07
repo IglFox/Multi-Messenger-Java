@@ -16,6 +16,7 @@ import ru.net.messenger.dto.MessageDto;
 import ru.net.messenger.dto.SendMessageRequest;
 import ru.net.messenger.service.MessageService;
 
+import java.time.Instant;
 import java.util.List;
 
 @RestController
@@ -32,9 +33,10 @@ public class MessageController {
     public List<MessageDto> history(
             @AuthenticationPrincipal Long userId,
             @PathVariable Long chatId,
+            @RequestParam(required = false) Instant before,
             @RequestParam(defaultValue = "50") int limit
     ) {
-        return messageService.getChatMessages(userId, chatId, limit);
+        return messageService.getChatMessages(userId, chatId, before, limit);
     }
 
     @PostMapping("/chats/{chatId}/messages")

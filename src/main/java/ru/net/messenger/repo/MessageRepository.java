@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import ru.net.messenger.domain.Message;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,6 +19,19 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
             ORDER BY m.sentAt DESC, m.id DESC
             """)
     List<Message> findRecentByChatId(@Param("chatId") Long chatId, Pageable pageable);
+
+    @Query("""
+            SELECT m FROM Message m
+            LEFT JOIN FETCH m.senderMember
+            WHERE m.chat.id = :chatId
+              AND m.sentAt < :before
+            ORDER BY m.sentAt DESC, m.id DESC
+            """)
+    List<Message> findRecentByChatIdBefore(
+            @Param("chatId") Long chatId,
+            @Param("before") Instant before,
+            Pageable pageable
+    );
 
     @Query("""
             SELECT m FROM Message m

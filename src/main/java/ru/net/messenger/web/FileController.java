@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.dto.AttachmentDto;
 import ru.net.messenger.service.FileService;
 
@@ -25,9 +26,11 @@ import java.nio.charset.StandardCharsets;
 public class FileController {
 
     private final FileService fileService;
+    private final ConnectorRegistry connectorRegistry;
 
-    public FileController(FileService fileService) {
+    public FileController(FileService fileService, ConnectorRegistry connectorRegistry) {
         this.fileService = fileService;
+        this.connectorRegistry = connectorRegistry;
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -37,7 +40,20 @@ public class FileController {
             @RequestParam Long messageId,
             @RequestParam("file") MultipartFile file
     ) {
-        return fileService.upload(userId, messageId, file);
+        FileService.UploadedAttachment uploaded = fileService.uploadWithTarget(userId, messageId, file);
+        try {
+            connectorRegistry.getRequired(uploaded.account().getProvider()).sendAttachment(
+                    uploaded.account(),
+                    uploaded.externalChatId(),
+                    uploaded.storedPath(),
+                    uploaded.originalName(),
+                    null
+            );
+        } catch (RuntimeException e) {
+            fileService.deleteUploadedAttachment(uploaded.dto().id(), uploaded.storedPath());
+            throw e;
+        }
+        return uploaded.dto();
     }
 
     @GetMapping("/{id}")

@@ -1,5 +1,6 @@
 package ru.net.messenger.service;
 
+import org.hibernate.Hibernate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -12,6 +13,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 import ru.net.messenger.domain.Attachment;
+import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.Message;
 import ru.net.messenger.dto.AttachmentDto;
 import ru.net.messenger.repo.AttachmentRepository;
@@ -21,6 +23,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -47,6 +51,10 @@ public class FileService {
     }
 
     public AttachmentDto upload(Long userId, Long messageId, MultipartFile file) {
+        return uploadWithTarget(userId, messageId, file).dto();
+    }
+
+    public UploadedAttachment uploadWithTarget(Long userId, Long messageId, MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "File is empty");
         }
@@ -58,31 +66,23 @@ public class FileService {
         transactionTemplate.executeWithoutResult(status -> findOwnedMessage(userId, messageId));
 
         String originalName = sanitizeOriginalFilename(file.getOriginalFilename());
-        String safeStorageSuffix = originalName.replaceAll("[^a-zA-Z0-9._-]", "_");
-        String storedName = UUID.randomUUID() + "_" + safeStorageSuffix;
-
-        Path target;
+        Path target = resolveTargetPath(originalName);
         try {
             Files.createDirectories(uploadsDir);
-            target = uploadsDir.resolve(storedName).normalize();
-            if (!target.startsWith(uploadsDir)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid file path");
-            }
             file.transferTo(target);
         } catch (IOException e) {
             throw new IllegalStateException("Failed to store file", e);
         }
 
-        String rawMime = file.getContentType();
-        String mimeType = (rawMime != null && !rawMime.isBlank()) ? rawMime : "application/octet-stream";
-        if (mimeType.length() > 120) {
-            mimeType = mimeType.substring(0, 120);
-        }
-        final String resolvedMime = mimeType;
+        String resolvedMime = normalizeMimeType(file.getContentType());
 
         try {
             return transactionTemplate.execute(status -> {
                 Message message = findOwnedMessage(userId, messageId);
+                ConnectedAccount account = (ConnectedAccount) Hibernate.unproxy(message.getChat().getConnectedAccount());
+                Hibernate.initialize(account.getUser());
+                String externalChatId = message.getChat().getExternalChatId();
+
                 Attachment saved = attachmentRepository.save(new Attachment(
                         message,
                         originalName,
@@ -90,15 +90,110 @@ public class FileService {
                         file.getSize(),
                         target.toString()
                 ));
+                return new UploadedAttachment(AttachmentDto.from(saved), account, externalChatId, target, originalName);
+            });
+        } catch (RuntimeException | Error ex) {
+            deleteQuietly(target);
+            throw ex;
+        }
+    }
+
+    /**
+     * Сохраняет входящий файл (например, скачанный из TDLib) в uploadsDir и привязывает его к сообщению.
+     */
+    public AttachmentDto storeLocalAttachment(Long messageId, Path sourceFile, String rawFileName, String rawMimeType) {
+        if (sourceFile == null || !Files.isRegularFile(sourceFile)) {
+            return null;
+        }
+        String originalName = sanitizeOriginalFilename(rawFileName);
+        Path target = resolveTargetPath(originalName);
+        long sizeBytes;
+        try {
+            if (Files.size(sourceFile) > MAX_FILE_SIZE_BYTES) {
+                log.warn("Incoming attachment {} exceeds 10 MB limit, skipping", sourceFile);
+                return null;
+            }
+            Files.createDirectories(uploadsDir);
+            Files.copy(sourceFile, target, StandardCopyOption.REPLACE_EXISTING);
+            sizeBytes = Files.size(target);
+        } catch (IOException e) {
+            log.warn("Failed to copy incoming attachment {}: {}", sourceFile, e.getMessage());
+            deleteQuietly(target);
+            return null;
+        }
+
+        String resolvedMime = normalizeMimeType(rawMimeType);
+        try {
+            return transactionTemplate.execute(status -> {
+                Message message = messageRepository.findById(messageId).orElse(null);
+                if (message == null) {
+                    return null;
+                }
+                Attachment saved = attachmentRepository.save(new Attachment(
+                        message,
+                        originalName,
+                        resolvedMime,
+                        sizeBytes,
+                        target.toString()
+                ));
                 return AttachmentDto.from(saved);
             });
         } catch (RuntimeException | Error ex) {
-            try {
-                Files.deleteIfExists(target);
-            } catch (IOException cleanupEx) {
-                log.warn("Failed to delete orphan uploaded file {}", target, cleanupEx);
-            }
+            deleteQuietly(target);
             throw ex;
+        }
+    }
+
+    public void deleteUploadedAttachment(Long attachmentId, Path storedPath) {
+        if (attachmentId != null) {
+            try {
+                transactionTemplate.executeWithoutResult(status -> attachmentRepository.deleteById(attachmentId));
+            } catch (Exception e) {
+                log.warn("Failed to rollback attachment {} in DB: {}", attachmentId, e.getMessage());
+            }
+        }
+        deleteQuietly(storedPath);
+    }
+
+    private Path resolveTargetPath(String originalName) {
+        String safeStorageSuffix = originalName.replaceAll("[^a-zA-Z0-9._-]", "_");
+        String storedName = UUID.randomUUID() + "_" + safeStorageSuffix;
+        Path target = uploadsDir.resolve(storedName).normalize();
+        if (!target.startsWith(uploadsDir)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid file path");
+        }
+        return target;
+    }
+
+    private String normalizeMimeType(String rawMime) {
+        String mimeType = (rawMime != null && !rawMime.isBlank()) ? rawMime.trim() : "application/octet-stream";
+        return mimeType.length() > 120 ? mimeType.substring(0, 120) : mimeType;
+    }
+
+    public void deleteFilesQuietly(List<String> storagePaths) {
+        if (storagePaths == null || storagePaths.isEmpty()) {
+            return;
+        }
+        for (String rawPath : storagePaths) {
+            if (rawPath == null || rawPath.isBlank()) {
+                continue;
+            }
+            try {
+                Path path = Path.of(rawPath).toAbsolutePath().normalize();
+                if (path.startsWith(uploadsDir)) {
+                    Files.deleteIfExists(path);
+                }
+            } catch (InvalidPathException | IOException e) {
+                log.warn("Failed to delete attachment file {}: {}", rawPath, e.getMessage());
+            }
+        }
+    }
+
+    private void deleteQuietly(Path target) {
+        try {
+            Files.deleteIfExists(target);
+        } catch (IOException cleanupEx) {
+            log.warn("Failed to delete orphan uploaded file {}", target, cleanupEx);
         }
     }
 
@@ -145,5 +240,14 @@ public class FileService {
     }
 
     public record DownloadFile(String fileName, String mimeType, Resource resource) {
+    }
+
+    public record UploadedAttachment(
+            AttachmentDto dto,
+            ConnectedAccount account,
+            String externalChatId,
+            Path storedPath,
+            String originalName
+    ) {
     }
 }

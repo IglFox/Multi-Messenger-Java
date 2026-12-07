@@ -1,10 +1,14 @@
 package ru.net.messenger.connector;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import ru.net.messenger.domain.ConnectedAccount;
+import ru.net.messenger.domain.enums.AccountStatus;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.MessageDirection;
 import ru.net.messenger.domain.enums.ProviderType;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,6 +34,49 @@ public interface MessengerConnector {
     }
 
     /**
+     * Начальный статус аккаунта при подключении (ACTIVE для одношаговых, PENDING для 2FA-потоков).
+     */
+    default AccountStatus initialStatus() {
+        return AccountStatus.ACTIVE;
+    }
+
+    /**
+     * Требуется ли локальная директория сессии для данного провайдера (например, TDLib).
+     */
+    default boolean requiresSessionDir() {
+        return false;
+    }
+
+    /**
+     * Запускает подключение/авторизацию аккаунта. Одношаговые провайдеры вызывают verifyConnection.
+     */
+    default void startSession(ConnectedAccount account, Map<String, Object> params) {
+        verifyConnection(account);
+    }
+
+    /**
+     * Передаёт дополнительный шаг авторизации (например, "code" или "password" для Telegram).
+     */
+    default void submitAuthStep(ConnectedAccount account, String step, String value) {
+        throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "Provider " + provider() + " does not support auth step: " + step
+        );
+    }
+
+    /**
+     * Восстанавливает активную сессию провайдера при старте приложения (например, WS или TDLib).
+     */
+    default void restoreActiveSession(ConnectedAccount account) {
+    }
+
+    /**
+     * Завершает активную сессию провайдера при отключении или удалении аккаунта.
+     */
+    default void disconnect(Long accountId) {
+    }
+
+    /**
      * Проверяет валидность учётных данных (токена, IMAP/SMTP и т.д.) при подключении.
      */
     default void verifyConnection(ConnectedAccount account) {
@@ -44,6 +91,25 @@ public interface MessengerConnector {
      * Загружает историю сообщений для конкретного внешнего чата (если провайдер это поддерживает).
      */
     default List<ExternalMessage> fetchMessages(ConnectedAccount account, String externalChatId, int limit) {
+        return List.of();
+    }
+
+    /**
+     * Пытается получить актуальное название чата по externalChatId (например, для исправления заглушек).
+     */
+    default String resolveChatTitle(ConnectedAccount account, String externalChatId) {
+        return null;
+    }
+
+    /**
+     * Загружает более ранние сообщения до указанного externalMessageId (для фоновой докачки истории).
+     */
+    default List<ExternalMessage> fetchMessagesBefore(
+            ConnectedAccount account,
+            String externalChatId,
+            String beforeExternalId,
+            int limit
+    ) {
         return List.of();
     }
 
@@ -76,6 +142,19 @@ public interface MessengerConnector {
             String body,
             String replyToExternalId
     );
+
+    /**
+     * Отправляет локальный файл во внешний чат (если провайдер поддерживает отправку вложений).
+     */
+    default String sendAttachment(
+            ConnectedAccount account,
+            String externalChatId,
+            Path filePath,
+            String fileName,
+            String caption
+    ) {
+        return null;
+    }
 
     record ExternalChat(
             String externalChatId,

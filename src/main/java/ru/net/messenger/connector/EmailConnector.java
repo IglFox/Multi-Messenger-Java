@@ -16,7 +16,10 @@ import jakarta.mail.Store;
 import jakarta.mail.Transport;
 import jakarta.mail.UIDFolder;
 import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
+import jakarta.mail.internet.MimeUtility;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -28,8 +31,10 @@ import ru.net.messenger.domain.enums.MessageDirection;
 import ru.net.messenger.domain.enums.ProviderType;
 import ru.net.messenger.service.CryptoService;
 
+import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -77,8 +82,8 @@ public class EmailConnector extends AbstractMessengerConnector {
     @Override
     public void verifyConnection(ConnectedAccount account) {
         EmailCredentials creds = readCredentials(account, EmailCredentials.class);
-        validateHostAndPort(creds.imapHost(), creds.imapPort(), "IMAP");
-        validateHostAndPort(creds.smtpHost(), creds.smtpPort(), "SMTP");
+        ConnectorNetworkGuard.validateHostAndPort(creds.imapHost(), creds.imapPort(), "IMAP");
+        ConnectorNetworkGuard.validateHostAndPort(creds.smtpHost(), creds.smtpPort(), "SMTP");
         try (Store store = connectImap(creds)) {
             if (!store.isConnected()) {
                 throw providerError("IMAP connection failed");
@@ -336,29 +341,7 @@ public class EmailConnector extends AbstractMessengerConnector {
             String replyToExternalId
     ) {
         EmailCredentials creds = readCredentials(account, EmailCredentials.class);
-        validateHostAndPort(creds.smtpHost(), creds.smtpPort(), "SMTP");
-
-        Properties props = new Properties();
-        props.put("mail.smtp.auth", "true");
-        props.put("mail.smtp.host", creds.smtpHost().trim());
-        props.put("mail.smtp.port", String.valueOf(creds.smtpPort()));
-        props.put("mail.smtp.connectiontimeout", String.valueOf(CONNECT_TIMEOUT_MS));
-        props.put("mail.smtp.timeout", String.valueOf(CONNECT_TIMEOUT_MS));
-        props.put("mail.smtp.ssl.checkserveridentity", "true");
-
-        if (creds.smtpPort() == 465) {
-            props.put("mail.smtp.ssl.enable", "true");
-        } else {
-            props.put("mail.smtp.starttls.enable", "true");
-            props.put("mail.smtp.starttls.required", "true");
-        }
-
-        Session session = Session.getInstance(props, new Authenticator() {
-            @Override
-            protected PasswordAuthentication getPasswordAuthentication() {
-                return new PasswordAuthentication(creds.email(), creds.appPassword());
-            }
-        });
+        Session session = createSmtpSession(creds);
 
         try {
             MimeMessage mime = new MimeMessage(session);
@@ -384,8 +367,74 @@ public class EmailConnector extends AbstractMessengerConnector {
         }
     }
 
+    @Override
+    public String sendAttachment(
+            ConnectedAccount account,
+            String externalChatId,
+            Path filePath,
+            String fileName,
+            String caption
+    ) {
+        EmailCredentials creds = readCredentials(account, EmailCredentials.class);
+        Session session = createSmtpSession(creds);
+
+        try {
+            MimeMessage mime = new MimeMessage(session);
+            mime.setFrom(new InternetAddress(creds.email()));
+            mime.setRecipients(Message.RecipientType.TO, InternetAddress.parse(externalChatId));
+            mime.setSubject("Вложение из Multi-Messenger", "UTF-8");
+
+            MimeBodyPart textPart = new MimeBodyPart();
+            textPart.setText(caption != null ? caption : "", "UTF-8");
+
+            MimeBodyPart filePart = new MimeBodyPart();
+            filePart.attachFile(filePath.toFile());
+            String resolvedName = (fileName != null && !fileName.isBlank())
+                    ? fileName
+                    : filePath.getFileName().toString();
+            filePart.setFileName(MimeUtility.encodeText(resolvedName, "UTF-8", null));
+
+            Multipart multipart = new MimeMultipart();
+            multipart.addBodyPart(textPart);
+            multipart.addBodyPart(filePart);
+
+            mime.setContent(multipart);
+            mime.saveChanges();
+            Transport.send(mime);
+            return mime.getMessageID();
+        } catch (MessagingException | IOException e) {
+            throw providerError("Failed to send email attachment via SMTP: " + e.getMessage(), e);
+        }
+    }
+
+    private Session createSmtpSession(EmailCredentials creds) {
+        ConnectorNetworkGuard.validateHostAndPort(creds.smtpHost(), creds.smtpPort(), "SMTP");
+
+        Properties props = new Properties();
+        props.put("mail.smtp.auth", "true");
+        props.put("mail.smtp.host", creds.smtpHost().trim());
+        props.put("mail.smtp.port", String.valueOf(creds.smtpPort()));
+        props.put("mail.smtp.connectiontimeout", String.valueOf(CONNECT_TIMEOUT_MS));
+        props.put("mail.smtp.timeout", String.valueOf(CONNECT_TIMEOUT_MS));
+        props.put("mail.smtp.ssl.checkserveridentity", "true");
+
+        if (creds.smtpPort() == 465) {
+            props.put("mail.smtp.ssl.enable", "true");
+        } else {
+            props.put("mail.smtp.starttls.enable", "true");
+            props.put("mail.smtp.starttls.required", "true");
+        }
+
+        return Session.getInstance(props, new Authenticator() {
+            @Override
+            protected PasswordAuthentication getPasswordAuthentication() {
+                return new PasswordAuthentication(creds.email(), creds.appPassword());
+            }
+        });
+    }
+
     private Store connectImap(EmailCredentials creds) throws MessagingException {
-        validateHostAndPort(creds.imapHost(), creds.imapPort(), "IMAP");
+        ConnectorNetworkGuard.validateHostAndPort(creds.imapHost(), creds.imapPort(), "IMAP");
         String host = creds.imapHost().trim();
 
         Properties props = new Properties();
@@ -402,79 +451,6 @@ public class EmailConnector extends AbstractMessengerConnector {
         Store store = session.getStore("imaps");
         store.connect(host, creds.imapPort(), creds.email(), creds.appPassword());
         return store;
-    }
-
-    /**
-     * Защита от SSRF: проверяет диапазон порта и блокирует приватные, loopback,
-     * link-local (включая cloud metadata 169.254.169.254) и multicast-адреса.
-     */
-    private void validateHostAndPort(String host, int port, String protocolLabel) {
-        if (port < 1 || port > 65535) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    protocolLabel + " port must be between 1 and 65535"
-            );
-        }
-        if (host == null || host.isBlank()) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    protocolLabel + " host must not be blank"
-            );
-        }
-        String trimmedHost = host.trim();
-        InetAddress[] addresses;
-        try {
-            addresses = InetAddress.getAllByName(trimmedHost);
-        } catch (UnknownHostException e) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Unable to resolve " + protocolLabel + " host: " + trimmedHost,
-                    e
-            );
-        }
-        if (addresses.length == 0) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Unable to resolve " + protocolLabel + " host: " + trimmedHost
-            );
-        }
-        for (InetAddress address : addresses) {
-            if (isDisallowedAddress(address)) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        protocolLabel + " host resolves to a disallowed private or internal address"
-                );
-            }
-        }
-    }
-
-    private boolean isDisallowedAddress(InetAddress address) {
-        if (address.isAnyLocalAddress()
-                || address.isLoopbackAddress()
-                || address.isLinkLocalAddress()
-                || address.isSiteLocalAddress()
-                || address.isMulticastAddress()) {
-            return true;
-        }
-        byte[] bytes = address.getAddress();
-        if (bytes.length == 4) {
-            int first = bytes[0] & 0xFF;
-            int second = bytes[1] & 0xFF;
-            // 100.64.0.0/10 (Carrier-grade NAT)
-            if (first == 100 && (second >= 64 && second <= 127)) {
-                return true;
-            }
-            // 0.0.0.0/8 ("this" network)
-            if (first == 0) {
-                return true;
-            }
-        } else if (bytes.length == 16) {
-            // fc00::/7 (IPv6 Unique Local Addresses)
-            if ((bytes[0] & 0xFE) == 0xFC) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private InternetAddress extractFirstAddress(Address[] addresses) {

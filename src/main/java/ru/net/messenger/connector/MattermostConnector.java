@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -13,18 +14,25 @@ import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.MessageDirection;
 import ru.net.messenger.domain.enums.ProviderType;
 import ru.net.messenger.service.CryptoService;
-import ru.net.messenger.service.IncomingMessageService;
+import ru.net.messenger.service.MessageService;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -36,22 +44,25 @@ import java.util.concurrent.ConcurrentHashMap;
 public class MattermostConnector extends AbstractMessengerConnector {
 
     private static final Logger log = LoggerFactory.getLogger(MattermostConnector.class);
+    private static final int MAX_WS_FRAME_CHARS = 1024 * 1024;
+    private static final int MAX_USER_CACHE_SIZE = 2000;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
-    private final IncomingMessageService incomingMessageService;
+    private final ApplicationEventPublisher eventPublisher;
     private final Map<Long, WebSocket> activeSockets = new ConcurrentHashMap<>();
     private final Map<Long, String> accountUserIds = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> userNameCache = new ConcurrentHashMap<>();
 
     public MattermostConnector(
             CryptoService cryptoService,
             ObjectMapper objectMapper,
-            IncomingMessageService incomingMessageService
+            ApplicationEventPublisher eventPublisher
     ) {
         super(cryptoService, objectMapper);
-        this.incomingMessageService = incomingMessageService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
@@ -65,8 +76,14 @@ public class MattermostConnector extends AbstractMessengerConnector {
     }
 
     @Override
+    public void restoreActiveSession(ConnectedAccount account) {
+        verifyConnection(account);
+    }
+
+    @Override
     public void verifyConnection(ConnectedAccount account) {
         MattermostCredentials creds = readCredentials(account, MattermostCredentials.class);
+        ConnectorNetworkGuard.validateHttpUrl(creds.serverUrl(), "Mattermost");
         JsonNode me = getJson(creds, "/api/v4/users/me");
         String mmUserId = me.path("id").asText(null);
         if (mmUserId == null) {
@@ -79,6 +96,7 @@ public class MattermostConnector extends AbstractMessengerConnector {
     @Override
     public List<ExternalChat> syncChats(ConnectedAccount account) {
         MattermostCredentials creds = readCredentials(account, MattermostCredentials.class);
+        ConnectorNetworkGuard.validateHttpUrl(creds.serverUrl(), "Mattermost");
         ensureWebSocketStarted(account.getId(), creds);
 
         JsonNode channels = getJson(creds, "/api/v4/users/me/channels");
@@ -102,10 +120,26 @@ public class MattermostConnector extends AbstractMessengerConnector {
 
     @Override
     public List<ExternalMessage> fetchMessages(ConnectedAccount account, String externalChatId, int limit) {
+        return fetchMessagesBefore(account, externalChatId, null, limit);
+    }
+
+    @Override
+    public List<ExternalMessage> fetchMessagesBefore(
+            ConnectedAccount account,
+            String externalChatId,
+            String beforeExternalId,
+            int limit
+    ) {
         MattermostCredentials creds = readCredentials(account, MattermostCredentials.class);
+        ConnectorNetworkGuard.validateHttpUrl(creds.serverUrl(), "Mattermost");
         String mmUserId = getOrFetchMmUserId(account.getId(), creds);
 
-        JsonNode root = getJson(creds, "/api/v4/channels/" + externalChatId + "/posts?per_page=" + Math.clamp(limit, 1, 100));
+        String url = "/api/v4/channels/" + externalChatId + "/posts?per_page=" + Math.clamp(limit, 1, 100);
+        if (beforeExternalId != null && !beforeExternalId.isBlank()) {
+            url += "&before=" + URLEncoder.encode(beforeExternalId, StandardCharsets.UTF_8);
+        }
+
+        JsonNode root = getJson(creds, url);
         JsonNode order = root.path("order");
         JsonNode posts = root.path("posts");
 
@@ -120,19 +154,20 @@ public class MattermostConnector extends AbstractMessengerConnector {
                 MessageDirection dir = senderId.equals(mmUserId)
                         ? MessageDirection.OUTGOING
                         : MessageDirection.INCOMING;
+                String senderName = resolveUserName(account.getId(), creds, senderId);
                 String rootId = post.path("root_id").asText("");
                 String replyTo = rootId.isBlank() ? null : rootId;
                 String preview = null;
                 if (replyTo != null) {
                     JsonNode parent = posts.path(replyTo);
                     if (!parent.isMissingNode()) {
-                        preview = IncomingMessageService.truncatePreview(parent.path("message").asText(""));
+                        preview = MessageService.truncatePreview(parent.path("message").asText(""));
                     }
                 }
                 result.add(new ExternalMessage(
                         post.path("id").asText(),
                         senderId,
-                        null,
+                        senderName,
                         null,
                         post.path("message").asText(""),
                         dir,
@@ -155,6 +190,7 @@ public class MattermostConnector extends AbstractMessengerConnector {
             String replyToExternalId
     ) {
         MattermostCredentials creds = readCredentials(account, MattermostCredentials.class);
+        ConnectorNetworkGuard.validateHttpUrl(creds.serverUrl(), "Mattermost");
         Map<String, Object> payload = new java.util.HashMap<>();
         payload.put("channel_id", externalChatId);
         payload.put("message", body);
@@ -163,6 +199,60 @@ public class MattermostConnector extends AbstractMessengerConnector {
             payload.put("root_id", resolvedRootId);
         }
         JsonNode created = postJson(creds, "/api/v4/posts", payload);
+        return created.path("id").asText();
+    }
+
+    @Override
+    public String sendAttachment(
+            ConnectedAccount account,
+            String externalChatId,
+            Path filePath,
+            String fileName,
+            String caption
+    ) {
+        MattermostCredentials creds = readCredentials(account, MattermostCredentials.class);
+        ConnectorNetworkGuard.validateHttpUrl(creds.serverUrl(), "Mattermost");
+        String resolvedName = (fileName != null && !fileName.isBlank())
+                ? fileName
+                : filePath.getFileName().toString();
+        String boundary = "----MMBoundary" + UUID.randomUUID();
+
+        byte[] multipartBody;
+        try {
+            byte[] fileBytes = Files.readAllBytes(filePath);
+            String sanitizedName = resolvedName.replace("\"", "_");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            String header = "--" + boundary + "\r\n"
+                    + "Content-Disposition: form-data; name=\"files\"; filename=\"" + sanitizedName + "\"\r\n"
+                    + "Content-Type: application/octet-stream\r\n\r\n";
+            out.write(header.getBytes(StandardCharsets.UTF_8));
+            out.write(fileBytes);
+            out.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+            multipartBody = out.toByteArray();
+        } catch (IOException e) {
+            throw providerError("Failed to read attachment for Mattermost upload: " + e.getMessage(), e);
+        }
+
+        String encodedChannel = URLEncoder.encode(externalChatId, StandardCharsets.UTF_8);
+        HttpRequest uploadReq = HttpRequest.newBuilder()
+                .uri(URI.create(creds.serverUrl() + "/api/v4/files?channel_id=" + encodedChannel))
+                .header("Authorization", "Bearer " + creds.accessToken())
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .timeout(Duration.ofSeconds(30))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(multipartBody))
+                .build();
+        JsonNode uploadResp = execute(uploadReq);
+        JsonNode fileInfos = uploadResp.path("file_infos");
+        if (!fileInfos.isArray() || fileInfos.isEmpty()) {
+            throw providerError("Mattermost did not return uploaded file metadata");
+        }
+        String fileId = fileInfos.get(0).path("id").asText();
+
+        Map<String, Object> postPayload = new java.util.HashMap<>();
+        postPayload.put("channel_id", externalChatId);
+        postPayload.put("message", caption != null ? caption : "");
+        postPayload.put("file_ids", List.of(fileId));
+        JsonNode created = postJson(creds, "/api/v4/posts", postPayload);
         return created.path("id").asText();
     }
 
@@ -175,8 +265,13 @@ public class MattermostConnector extends AbstractMessengerConnector {
         return existingRoot.isBlank() ? postId : existingRoot;
     }
 
+    @Override
     public void disconnect(Long accountId) {
         accountUserIds.remove(accountId);
+        if (accountId != null) {
+            String prefix = accountId + ":";
+            userNameCache.keySet().removeIf(k -> k.startsWith(prefix));
+        }
         WebSocket ws = activeSockets.remove(accountId);
         if (ws != null) {
             ws.sendClose(WebSocket.NORMAL_CLOSURE, "Disconnected");
@@ -195,6 +290,7 @@ public class MattermostConnector extends AbstractMessengerConnector {
     }
 
     private WebSocket connectWebSocket(Long accountId, MattermostCredentials creds) {
+        ConnectorNetworkGuard.validateHttpUrl(creds.serverUrl(), "Mattermost");
         String wsUrl = creds.serverUrl()
                 .replaceFirst("^https://", "wss://")
                 .replaceFirst("^http://", "ws://") + "/api/v4/websocket";
@@ -205,14 +301,28 @@ public class MattermostConnector extends AbstractMessengerConnector {
                     .buildAsync(URI.create(wsUrl), new WebSocket.Listener() {
                         @Override
                         public void onOpen(WebSocket webSocket) {
-                            String authPayload = "{\"seq\":1,\"action\":\"authentication_challenge\",\"data\":{\"token\":\""
-                                    + creds.accessToken().replace("\"", "\\\"") + "\"}}";
-                            webSocket.sendText(authPayload, true);
-                            webSocket.request(1);
+                            try {
+                                String authPayload = objectMapper().writeValueAsString(Map.of(
+                                        "seq", 1,
+                                        "action", "authentication_challenge",
+                                        "data", Map.of("token", creds.accessToken())
+                                ));
+                                webSocket.sendText(authPayload, true);
+                                webSocket.request(1);
+                            } catch (Exception e) {
+                                log.warn("Failed to serialize Mattermost WS auth for account {}", accountId, e);
+                                webSocket.abort();
+                            }
                         }
 
                         @Override
                         public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+                            if (frameBuffer.length() + data.length() > MAX_WS_FRAME_CHARS) {
+                                log.warn("Mattermost WS frame exceeded {} chars for account {}, resetting buffer", MAX_WS_FRAME_CHARS, accountId);
+                                frameBuffer.setLength(0);
+                                webSocket.request(1);
+                                return null;
+                            }
                             frameBuffer.append(data);
                             if (last) {
                                 handleWsMessage(accountId, creds, frameBuffer.toString());
@@ -260,27 +370,61 @@ public class MattermostConnector extends AbstractMessengerConnector {
 
             String rootId = post.path("root_id").asText("");
             String replyTo = rootId.isBlank() ? null : rootId;
+            String senderName = resolveUserName(accountId, creds, senderId);
 
-            incomingMessageService.recordMessage(
+            eventPublisher.publishEvent(new IncomingMessageEvent(
                     accountId,
                     post.path("channel_id").asText(),
                     event.path("data").path("channel_display_name").asText("Mattermost"),
                     "D".equals(event.path("data").path("channel_type").asText()) ? ChatType.PRIVATE : ChatType.GROUP,
-                    post.path("id").asText(),
-                    null,
-                    post.path("message").asText(""),
-                    direction,
-                    Instant.ofEpochMilli(post.path("create_at").asLong(System.currentTimeMillis())),
-                    replyTo,
-                    replyTo,
-                    null
-            );
+                    new ExternalMessage(
+                            post.path("id").asText(),
+                            senderId.isBlank() ? null : senderId,
+                            senderName,
+                            null,
+                            post.path("message").asText(""),
+                            direction,
+                            Instant.ofEpochMilli(post.path("create_at").asLong(System.currentTimeMillis())),
+                            replyTo,
+                            replyTo,
+                            null
+                    )
+            ));
         } catch (Exception e) {
             log.debug("Failed to parse Mattermost WS frame", e);
         }
     }
 
+    private String resolveUserName(Long accountId, MattermostCredentials creds, String mmUserId) {
+        if (mmUserId == null || mmUserId.isBlank()) {
+            return null;
+        }
+        String cacheKey = (accountId != null ? accountId : "0") + ":" + mmUserId;
+        String cached = userNameCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            JsonNode user = getJson(creds, "/api/v4/users/" + mmUserId);
+            String nickname = user.path("nickname").asText("").trim();
+            String fullName = (user.path("first_name").asText("") + " " + user.path("last_name").asText("")).trim();
+            String username = user.path("username").asText("").trim();
+            String resolved = !nickname.isEmpty() ? nickname : (!fullName.isEmpty() ? fullName : username);
+            if (!resolved.isEmpty()) {
+                if (userNameCache.size() >= MAX_USER_CACHE_SIZE) {
+                    userNameCache.clear();
+                }
+                userNameCache.put(cacheKey, resolved);
+                return resolved;
+            }
+        } catch (Exception e) {
+            log.debug("Failed to resolve Mattermost user {}: {}", mmUserId, e.getMessage());
+        }
+        return null;
+    }
+
     private JsonNode getJson(MattermostCredentials creds, String path) {
+        ConnectorNetworkGuard.validateHttpUrl(creds.serverUrl(), "Mattermost");
         HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create(creds.serverUrl() + path))
                 .header("Authorization", "Bearer " + creds.accessToken())
@@ -291,6 +435,7 @@ public class MattermostConnector extends AbstractMessengerConnector {
     }
 
     private JsonNode postJson(MattermostCredentials creds, String path, Object body) {
+        ConnectorNetworkGuard.validateHttpUrl(creds.serverUrl(), "Mattermost");
         try {
             String json = objectMapper().writeValueAsString(body);
             HttpRequest req = HttpRequest.newBuilder()

@@ -1,6 +1,5 @@
 package ru.net.messenger.web;
 
-import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -11,16 +10,13 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import ru.net.messenger.domain.enums.ProviderType;
 import ru.net.messenger.dto.AccountDto;
-import ru.net.messenger.dto.ConnectEmailRequest;
-import ru.net.messenger.dto.ConnectMattermostRequest;
-import ru.net.messenger.dto.StartTelegramRequest;
-import ru.net.messenger.dto.TelegramCodeRequest;
-import ru.net.messenger.dto.TelegramPasswordRequest;
 import ru.net.messenger.service.AccountService;
 import ru.net.messenger.service.ChatService;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/accounts")
@@ -39,49 +35,28 @@ public class AccountController {
         return accountService.listUserAccounts(userId);
     }
 
-    @PostMapping("/telegram/start")
+    @PostMapping("/{provider}/connect")
     @ResponseStatus(HttpStatus.CREATED)
-    public AccountDto startTelegram(
+    public AccountDto connect(
             @AuthenticationPrincipal Long userId,
-            @Valid @RequestBody StartTelegramRequest request
+            @PathVariable ProviderType provider,
+            @RequestBody Map<String, Object> payload
     ) {
-        return accountService.startTelegram(userId, request.phone());
+        String identifier = payload != null && payload.get("identifier") != null
+                ? String.valueOf(payload.get("identifier"))
+                : "";
+        return accountService.connectAccount(userId, provider, identifier, payload);
     }
 
-    @PostMapping("/telegram/{id}/code")
-    public AccountDto submitTelegramCode(
+    @PostMapping("/{id}/auth-step")
+    public AccountDto submitAuthStep(
             @AuthenticationPrincipal Long userId,
             @PathVariable Long id,
-            @Valid @RequestBody TelegramCodeRequest request
+            @RequestBody Map<String, String> payload
     ) {
-        return accountService.submitTelegramCode(userId, id, request.code());
-    }
-
-    @PostMapping("/telegram/{id}/password")
-    public AccountDto submitTelegramPassword(
-            @AuthenticationPrincipal Long userId,
-            @PathVariable Long id,
-            @Valid @RequestBody TelegramPasswordRequest request
-    ) {
-        return accountService.submitTelegramPassword(userId, id, request.password());
-    }
-
-    @PostMapping("/mattermost")
-    @ResponseStatus(HttpStatus.CREATED)
-    public AccountDto connectMattermost(
-            @AuthenticationPrincipal Long userId,
-            @Valid @RequestBody ConnectMattermostRequest request
-    ) {
-        return accountService.connectMattermost(userId, request);
-    }
-
-    @PostMapping("/email")
-    @ResponseStatus(HttpStatus.CREATED)
-    public AccountDto connectEmail(
-            @AuthenticationPrincipal Long userId,
-            @Valid @RequestBody ConnectEmailRequest request
-    ) {
-        return accountService.connectEmail(userId, request);
+        String step = payload != null ? payload.get("step") : null;
+        String value = payload != null ? payload.get("value") : null;
+        return accountService.submitAuthStep(userId, id, step, value);
     }
 
     @PostMapping("/{id}/sync")

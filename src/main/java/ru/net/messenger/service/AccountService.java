@@ -2,22 +2,22 @@ package ru.net.messenger.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
-import ru.net.messenger.connector.EmailConnector;
-import ru.net.messenger.connector.MattermostConnector;
-import ru.net.messenger.connector.TelegramConnector;
+import ru.net.messenger.connector.ConnectorRegistry;
+import ru.net.messenger.connector.MessengerConnector;
 import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.User;
 import ru.net.messenger.domain.enums.AccountStatus;
 import ru.net.messenger.domain.enums.ProviderType;
 import ru.net.messenger.dto.AccountDto;
-import ru.net.messenger.dto.ConnectEmailRequest;
-import ru.net.messenger.dto.ConnectMattermostRequest;
+import ru.net.messenger.repo.AttachmentRepository;
 import ru.net.messenger.repo.ConnectedAccountRepository;
 import ru.net.messenger.repo.UserRepository;
 
@@ -31,34 +31,36 @@ import java.util.Map;
 @Service
 public class AccountService {
 
+    private static final Logger log = LoggerFactory.getLogger(AccountService.class);
+
     private final ConnectedAccountRepository accountRepository;
+    private final AttachmentRepository attachmentRepository;
+    private final FileService fileService;
     private final UserRepository userRepository;
     private final CryptoService cryptoService;
     private final ObjectMapper objectMapper;
-    private final TelegramConnector telegramConnector;
-    private final MattermostConnector mattermostConnector;
-    private final EmailConnector emailConnector;
+    private final ConnectorRegistry connectorRegistry;
     private final TransactionTemplate transactionTemplate;
     private final Path sessionsRoot;
 
     public AccountService(
             ConnectedAccountRepository accountRepository,
+            AttachmentRepository attachmentRepository,
+            FileService fileService,
             UserRepository userRepository,
             CryptoService cryptoService,
             ObjectMapper objectMapper,
-            TelegramConnector telegramConnector,
-            MattermostConnector mattermostConnector,
-            EmailConnector emailConnector,
+            ConnectorRegistry connectorRegistry,
             TransactionTemplate transactionTemplate,
             @Value("${app.telegram.sessions-dir:./tdlib-sessions}") String sessionsDir
     ) {
         this.accountRepository = accountRepository;
+        this.attachmentRepository = attachmentRepository;
+        this.fileService = fileService;
         this.userRepository = userRepository;
         this.cryptoService = cryptoService;
         this.objectMapper = objectMapper;
-        this.telegramConnector = telegramConnector;
-        this.mattermostConnector = mattermostConnector;
-        this.emailConnector = emailConnector;
+        this.connectorRegistry = connectorRegistry;
         this.transactionTemplate = transactionTemplate;
         this.sessionsRoot = Path.of(sessionsDir);
     }
@@ -71,121 +73,81 @@ public class AccountService {
                 .toList();
     }
 
-    public AccountDto connectMattermost(Long userId, ConnectMattermostRequest request) {
-        String identifier = request.serverUrl().replaceAll("/+$", "");
-        String encrypted = cryptoService.encrypt(
-                toJson(Map.of(
-                        "serverUrl", identifier,
-                        "accessToken", request.accessToken()
-                )),
-                aadContext(userId, ProviderType.MATTERMOST)
-        );
+    public AccountDto connectAccount(
+            Long userId,
+            ProviderType provider,
+            String rawIdentifier,
+            Map<String, Object> credentialsPayload
+    ) {
+        MessengerConnector connector = connectorRegistry.getRequired(provider);
+        String identifier = rawIdentifier != null ? rawIdentifier.trim() : "";
+        if (identifier.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Account identifier is required");
+        }
+        String encrypted = (credentialsPayload != null && !credentialsPayload.isEmpty() && !connector.requiresSessionDir())
+                ? cryptoService.encrypt(toJson(credentialsPayload), aadContext(userId, provider))
+                : null;
 
         ConnectedAccount saved = transactionTemplate.execute(tx -> {
-            ensureNotConnected(userId, ProviderType.MATTERMOST, identifier);
+            ensureNotConnected(userId, provider, identifier);
             User user = getUser(userId);
-            ConnectedAccount account = new ConnectedAccount(user, ProviderType.MATTERMOST, identifier);
+            ConnectedAccount account = new ConnectedAccount(user, provider, identifier);
             account.setEncryptedCredentials(encrypted);
-            account.setStatus(AccountStatus.ACTIVE);
-            return accountRepository.save(account);
+            account.setStatus(connector.initialStatus());
+            ConnectedAccount persisted = accountRepository.save(account);
+            if (connector.requiresSessionDir()) {
+                persisted.setSessionPath(
+                        sessionsRoot.resolve("user-" + userId).resolve("acc-" + persisted.getId()).toString()
+                );
+                persisted = accountRepository.save(persisted);
+            }
+            return persisted;
         });
 
         try {
-            mattermostConnector.verifyConnection(saved);
+            connector.startSession(saved, credentialsPayload);
         } catch (RuntimeException e) {
-            mattermostConnector.disconnect(saved.getId());
+            try {
+                connector.disconnect(saved.getId());
+            } catch (Exception disconnectEx) {
+                log.warn("Failed to disconnect account {} during rollback: {}", saved.getId(), disconnectEx.getMessage());
+            }
+            deleteDirectoryQuietly(saved.getSessionPath());
             transactionTemplate.executeWithoutResult(tx -> accountRepository.deleteById(saved.getId()));
             throw e;
         }
         return AccountDto.from(saved);
     }
 
-    public AccountDto connectEmail(Long userId, ConnectEmailRequest request) {
-        String encrypted = cryptoService.encrypt(
-                toJson(Map.of(
-                        "email", request.email(),
-                        "imapHost", request.imapHost(),
-                        "imapPort", request.imapPort(),
-                        "smtpHost", request.smtpHost(),
-                        "smtpPort", request.smtpPort(),
-                        "appPassword", request.appPassword()
-                )),
-                aadContext(userId, ProviderType.EMAIL)
+    public AccountDto submitAuthStep(Long userId, Long accountId, String step, String value) {
+        ConnectedAccount account = transactionTemplate.execute(tx ->
+                accountRepository.findByIdAndUserId(accountId, userId)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found"))
         );
-
-        ConnectedAccount saved = transactionTemplate.execute(tx -> {
-            ensureNotConnected(userId, ProviderType.EMAIL, request.email());
-            User user = getUser(userId);
-            ConnectedAccount account = new ConnectedAccount(user, ProviderType.EMAIL, request.email());
-            account.setEncryptedCredentials(encrypted);
-            account.setStatus(AccountStatus.ACTIVE);
-            return accountRepository.save(account);
-        });
-
-        try {
-            emailConnector.verifyConnection(saved);
-        } catch (RuntimeException e) {
-            transactionTemplate.executeWithoutResult(tx -> accountRepository.deleteById(saved.getId()));
-            throw e;
-        }
-        return AccountDto.from(saved);
+        connectorRegistry.getRequired(account.getProvider()).submitAuthStep(account, step, value);
+        return AccountDto.from(account);
     }
 
     public static String aadContext(Long userId, ProviderType provider) {
         return "user:" + userId + ":" + provider.name();
     }
 
-    public AccountDto startTelegram(Long userId, String phone) {
-        ConnectedAccount account = transactionTemplate.execute(tx -> {
-            ensureNotConnected(userId, ProviderType.TELEGRAM, phone);
-            User user = getUser(userId);
-            ConnectedAccount acc = accountRepository.save(new ConnectedAccount(user, ProviderType.TELEGRAM, phone));
-            acc.setSessionPath(sessionsRoot.resolve("user-" + userId).resolve("acc-" + acc.getId()).toString());
-            return accountRepository.save(acc);
-        });
-
-        // Запускаем TDLib только после коммита транзакции, чтобы фоновые callback-и видели запись в БД
-        try {
-            telegramConnector.startLogin(account, phone);
-        } catch (RuntimeException e) {
-            transactionTemplate.executeWithoutResult(tx -> accountRepository.deleteById(account.getId()));
-            throw e;
-        }
-        return AccountDto.from(account);
-    }
-
-    @Transactional(readOnly = true)
-    public AccountDto submitTelegramCode(Long userId, Long accountId, String code) {
-        ConnectedAccount account = getOwnedTelegram(userId, accountId);
-        telegramConnector.submitCode(account.getId(), code);
-        return AccountDto.from(account);
-    }
-
-    @Transactional(readOnly = true)
-    public AccountDto submitTelegramPassword(Long userId, Long accountId, String password) {
-        ConnectedAccount account = getOwnedTelegram(userId, accountId);
-        telegramConnector.submitPassword(account.getId(), password);
-        return AccountDto.from(account);
-    }
-
-    private record DeletedAccountInfo(ProviderType provider, String sessionPath) {
+    private record DeletedAccountInfo(ProviderType provider, String sessionPath, List<String> attachmentPaths) {
     }
 
     public void deleteAccount(Long userId, Long accountId) {
         DeletedAccountInfo deleted = transactionTemplate.execute(tx -> {
             ConnectedAccount account = accountRepository.findByIdAndUserId(accountId, userId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found"));
-            DeletedAccountInfo info = new DeletedAccountInfo(account.getProvider(), account.getSessionPath());
+            List<String> attachmentPaths = attachmentRepository.findStoragePathsByAccountId(accountId);
+            DeletedAccountInfo info = new DeletedAccountInfo(account.getProvider(), account.getSessionPath(), attachmentPaths);
             accountRepository.delete(account);
             return info;
         });
 
-        if (deleted.provider() == ProviderType.TELEGRAM) {
-            telegramConnector.disconnect(accountId);
-        } else if (deleted.provider() == ProviderType.MATTERMOST) {
-            mattermostConnector.disconnect(accountId);
-        }
+        connectorRegistry.find(deleted.provider()).ifPresent(c -> c.disconnect(accountId));
         deleteDirectoryQuietly(deleted.sessionPath());
+        fileService.deleteFilesQuietly(deleted.attachmentPaths());
     }
 
     private void deleteDirectoryQuietly(String dirPath) {
@@ -200,20 +162,13 @@ public class AccountService {
             stream.sorted(Comparator.reverseOrder()).forEach(p -> {
                 try {
                     Files.deleteIfExists(p);
-                } catch (IOException ignored) {
+                } catch (IOException e) {
+                    log.warn("Failed to delete session path {}: {}", p, e.getMessage());
                 }
             });
-        } catch (IOException ignored) {
+        } catch (IOException e) {
+            log.warn("Failed to walk session directory {}: {}", root, e.getMessage());
         }
-    }
-
-    private ConnectedAccount getOwnedTelegram(Long userId, Long accountId) {
-        ConnectedAccount account = accountRepository.findByIdAndUserId(accountId, userId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found"));
-        if (account.getProvider() != ProviderType.TELEGRAM) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Account is not Telegram");
-        }
-        return account;
     }
 
     private void ensureNotConnected(Long userId, ProviderType provider, String identifier) {
