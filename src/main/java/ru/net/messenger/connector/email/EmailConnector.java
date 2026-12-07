@@ -1,6 +1,8 @@
-package ru.net.messenger.connector;
+package ru.net.messenger.connector.email;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.net.messenger.connector.AbstractMessengerConnector;
+import ru.net.messenger.connector.ConnectorNetworkGuard;
 import jakarta.mail.Address;
 import jakarta.mail.Authenticator;
 import jakarta.mail.BodyPart;

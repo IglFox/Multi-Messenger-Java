@@ -1,4 +1,4 @@
-package ru.net.messenger.connector;
+package ru.net.messenger.connector.mattermost;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -9,6 +9,9 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
+import ru.net.messenger.connector.AbstractMessengerConnector;
+import ru.net.messenger.connector.ConnectorNetworkGuard;
+import ru.net.messenger.connector.IncomingMessageEvent;
 import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.MessageDirection;

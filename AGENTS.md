@@ -15,7 +15,9 @@ Multi-Messenger-Java/
 │   └── main/java/ru/net/messenger/
 │       ├── config/            # SecurityConfig, JwtService, JwtAuthFilter, WebSocketConfig
 │       ├── connector/         # MessengerConnector SPI, ConnectorRegistry, ConnectorNetworkGuard,
-│       │                      # ConnectorStartupListener, IncomingMessageEvent, Email, Mattermost
+│       │                      # ConnectorStartupListener, IncomingMessageEvent
+│       │   ├── email/         # EmailConnector (IMAPS + SMTP)
+│       │   ├── mattermost/    # MattermostConnector (REST v4 + WebSocket)
 │       │   └── telegram/      # TelegramConnector, TelegramSessionManager, TelegramMapper
 │       ├── domain/            # JPA entities + enums (ProviderType, AccountStatus, ChatType, ...)
 │       ├── dto/               # Immutable Java record DTOs
