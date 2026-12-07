@@ -12,6 +12,8 @@ spring:
         format_sql: true
 
 app:
+  security:
+    allow-private-hosts: true
   jwt:
     secret: ${JWT_SECRET:bXVsdGktbWVzc2VuZ2VyLWRldi1qd3Qtc2VjcmV0LWtleS0yNTYtYml0cyE=}
   encryption:

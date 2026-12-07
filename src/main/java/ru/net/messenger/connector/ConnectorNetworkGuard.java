@@ -1,6 +1,8 @@
 package ru.net.messenger.connector;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.net.InetAddress;
@@ -11,10 +13,17 @@ import java.util.Locale;
 /**
  * Общая защита от SSRF для коннекторов: валидация схемы URL, диапазона портов
  * и блокировка приватных, loopback, link-local, multicast, CGNAT и ULA-адресов.
+ * В dev-профиле (app.security.allow-private-hosts=true) допускаются локальные/LAN-адреса.
  */
-public final class ConnectorNetworkGuard {
+@Component
+public class ConnectorNetworkGuard {
 
-    private ConnectorNetworkGuard() {
+    private static volatile boolean allowPrivateHosts = false;
+
+    public ConnectorNetworkGuard(
+            @Value("${app.security.allow-private-hosts:false}") boolean allowPrivateHosts
+    ) {
+        ConnectorNetworkGuard.allowPrivateHosts = allowPrivateHosts;
     }
 
     public static URI validateHttpUrl(String rawUrl, String label) {
@@ -81,10 +90,14 @@ public final class ConnectorNetworkGuard {
 
     private static boolean isDisallowedAddress(InetAddress address) {
         if (address.isAnyLocalAddress()
-                || address.isLoopbackAddress()
                 || address.isLinkLocalAddress()
-                || address.isSiteLocalAddress()
                 || address.isMulticastAddress()) {
+            return true;
+        }
+        if (allowPrivateHosts) {
+            return false;
+        }
+        if (address.isLoopbackAddress() || address.isSiteLocalAddress()) {
             return true;
         }
         byte[] bytes = address.getAddress();

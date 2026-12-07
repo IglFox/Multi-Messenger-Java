@@ -30,6 +30,8 @@ server:
     include-message: always
 
 app:
+  security:
+    allow-private-hosts: ${APP_ALLOW_PRIVATE_HOSTS:false}
   jwt:
     # В проде передаётся через переменную окружения JWT_SECRET (Base64 от >= 32 байт)
     secret: ${JWT_SECRET}
