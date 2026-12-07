@@ -27,3 +27,5 @@ Accepted
 ## Consequences
 - Исчерпание пула HikariCP при медленных ответах внешних мессенджеров исключено.
 - Повторные события от TDLib/Mattermost/IMAP не создают дублей в таблице `messages`.
+
+> **Update (2026-12-07):** Провайдер-специфичные методы `AccountService` (`connectMattermost`, `connectEmail`, `startTelegram`) унифицированы в `connectAccount` / `submitAuthStep` — см. [ADR-009](./ADR-009-connector-spi-unification-and-ssrf-guard.md).

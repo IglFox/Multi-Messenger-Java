@@ -13,11 +13,12 @@
 - [ADR-001](./decisions/ADR-001-backend-spring-postgresql.md) — Java 21 + Spring Boot + PostgreSQL 16 + Flyway.
 - [ADR-002](./decisions/ADR-002-messenger-integrations.md) — выбор каналов: Telegram (TDLib) + Mattermost + Email.
 - [ADR-003](./decisions/ADR-003-auth-and-realtime.md) — Stateless JWT, `JwtAuthFilter` без двойной регистрации, STOMP и React.
-- [ADR-004](./decisions/ADR-004-websocket-stomp-and-async-connectors.md) — STOMP `ChannelInterceptor`, `/error` в `SecurityConfig` и `IncomingMessageService`.
+- [ADR-004](./decisions/ADR-004-websocket-stomp-and-async-connectors.md) — STOMP `ChannelInterceptor`, `/error` в `SecurityConfig` и `IncomingMessageEvent` → `MessageService.onIncomingMessage`.
 - [ADR-005](./decisions/ADR-005-monorepo-frontend-vite-proxy.md) — монорепозиторий (`frontend/`) и Vite-прокси для `/api` и `/ws`.
 - [ADR-006](./decisions/ADR-006-db-idempotency-tx-isolation-and-storage.md) — изоляция сетевого I/O от транзакций БД, идемпотентность и вложения.
 - [ADR-007](./decisions/ADR-007-unified-threads-and-replies.md) — унифицированные ответы и треды (`reply_to_external_id`, `thread_root_external_id`, `reply_preview`).
 - [ADR-008](./decisions/ADR-008-frontend-shadcn-mattermost-layout.md) — UI в стиле Mattermost на базе `shadcn/ui`, изоляция тредов и `externalMessageId` в `MessageDto`.
+- [ADR-009](./decisions/ADR-009-connector-spi-unification-and-ssrf-guard.md) — унификация SPI коннекторов, `ConnectorStartupListener`, `ConnectorNetworkGuard` (SSRF) и `app.cors.allowed-origins`.
 
 ## Диаграммы
 
