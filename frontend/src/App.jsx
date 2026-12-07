@@ -22,6 +22,8 @@ export default function App() {
   const [providerFilter, setProviderFilter] = useState(null);
   const [selectedChat, setSelectedChat] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState(null);
   const [draftBody, setDraftBody] = useState('');
@@ -42,6 +44,7 @@ export default function App() {
 
   const selectedChatIdRef = useRef(null);
   selectedChatIdRef.current = selectedChat?.id ?? null;
+  const syncedTokenRef = useRef(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -58,6 +61,7 @@ export default function App() {
     : allChats;
 
   function handleLogout() {
+    syncedTokenRef.current = null;
     clearAuth();
     setAuth(null);
     setAccounts([]);
@@ -111,16 +115,26 @@ export default function App() {
       const msgs = await api.getMessages(selectedChatIdRef.current, 50);
       setMessages([...msgs].reverse());
     }
+    return accList;
   }
 
   useEffect(() => {
     if (!auth) return;
 
-    refreshAccountsAndChats().catch((err) => {
-      if (err.status === 401) {
-        handleLogout();
-      }
-    });
+    refreshAccountsAndChats()
+      .then((accList) => {
+        if (syncedTokenRef.current === auth.token) return;
+        syncedTokenRef.current = auth.token;
+        const activeAccounts = (accList || []).filter((a) => a.status === 'ACTIVE');
+        if (activeAccounts.length === 0) return;
+        Promise.allSettled(activeAccounts.map((a) => api.syncAccount(a.id)))
+          .then(() => refreshAccountsAndChats().catch(() => {}));
+      })
+      .catch((err) => {
+        if (err.status === 401) {
+          handleLogout();
+        }
+      });
 
     const stomp = createStompClient(auth.token, {
       onConnectChange: setWsConnected,
@@ -152,6 +166,7 @@ export default function App() {
     setDraftSubject('');
     if (!selectedChat) {
       setMessages([]);
+      setHasMoreMessages(false);
       return;
     }
     let cancelled = false;
@@ -159,6 +174,7 @@ export default function App() {
       .then((list) => {
         if (!cancelled) {
           setMessages([...list].reverse());
+          setHasMoreMessages(list.length === 50);
         }
       })
       .catch((err) => {
@@ -170,6 +186,27 @@ export default function App() {
       cancelled = true;
     };
   }, [selectedChat?.id]);
+
+  async function handleLoadOlder() {
+    if (!selectedChat || isLoadingMore || messages.length === 0) return;
+    const oldest = messages[0];
+    if (!oldest?.sentAt) return;
+    setIsLoadingMore(true);
+    try {
+      const older = await api.getMessages(selectedChat.id, 50, oldest.sentAt);
+      const reversed = [...older].reverse();
+      setMessages((prev) => {
+        const existingIds = new Set(prev.map((m) => m.id));
+        const uniqueOlder = reversed.filter((m) => !existingIds.has(m.id));
+        return [...uniqueOlder, ...prev];
+      });
+      setHasMoreMessages(older.length === 50);
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  }
 
   async function handleSearch(e) {
     e.preventDefault();
@@ -398,6 +435,9 @@ export default function App() {
                 <MessageList
                   chatId={selectedChat.id}
                   messages={messages}
+                  hasMore={hasMoreMessages}
+                  isLoadingMore={isLoadingMore}
+                  onLoadMore={handleLoadOlder}
                   chatTitle={selectedChat.title}
                   chatType={selectedChat.type}
                   currentUsername={auth.user.username}

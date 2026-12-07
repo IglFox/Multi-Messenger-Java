@@ -59,15 +59,46 @@ export const api = {
   register: (payload) => request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   login: (payload) => request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
   listAccounts: () => request('/api/accounts'),
-  startTelegram: (phone) => request('/api/accounts/telegram/start', { method: 'POST', body: JSON.stringify({ phone }) }),
-  submitTelegramCode: (id, code) => request(`/api/accounts/telegram/${id}/code`, { method: 'POST', body: JSON.stringify({ code }) }),
-  submitTelegramPassword: (id, password) => request(`/api/accounts/telegram/${id}/password`, { method: 'POST', body: JSON.stringify({ password }) }),
-  connectMattermost: (payload) => request('/api/accounts/mattermost', { method: 'POST', body: JSON.stringify(payload) }),
-  connectEmail: (payload) => request('/api/accounts/email', { method: 'POST', body: JSON.stringify(payload) }),
+  startTelegram: (phone) =>
+    request('/api/accounts/TELEGRAM/connect', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: phone, phone }),
+    }),
+  submitTelegramCode: (id, code) =>
+    request(`/api/accounts/${id}/auth-step`, {
+      method: 'POST',
+      body: JSON.stringify({ step: 'code', value: code }),
+    }),
+  submitTelegramPassword: (id, password) =>
+    request(`/api/accounts/${id}/auth-step`, {
+      method: 'POST',
+      body: JSON.stringify({ step: 'password', value: password }),
+    }),
+  connectMattermost: (payload) =>
+    request('/api/accounts/MATTERMOST/connect', {
+      method: 'POST',
+      body: JSON.stringify({
+        identifier: (payload?.serverUrl || '').replace(/\/+$/, ''),
+        serverUrl: (payload?.serverUrl || '').replace(/\/+$/, ''),
+        accessToken: payload?.accessToken,
+      }),
+    }),
+  connectEmail: (payload) =>
+    request('/api/accounts/EMAIL/connect', {
+      method: 'POST',
+      body: JSON.stringify({
+        identifier: payload?.email || '',
+        ...payload,
+      }),
+    }),
   syncAccount: (id) => request(`/api/accounts/${id}/sync`, { method: 'POST' }),
   deleteAccount: (id) => request(`/api/accounts/${id}`, { method: 'DELETE' }),
   listChats: (provider) => request(provider ? `/api/chats?provider=${provider}` : '/api/chats'),
-  getMessages: (chatId, limit = 50) => request(`/api/chats/${chatId}/messages?limit=${limit}`),
+  getMessages: (chatId, limit = 50, before = null) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (before) params.set('before', before);
+    return request(`/api/chats/${chatId}/messages?${params.toString()}`);
+  },
   sendMessage: (chatId, payload) => request(`/api/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
   uploadFile: (messageId, file) => {
     const formData = new FormData();

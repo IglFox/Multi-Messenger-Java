@@ -73,6 +73,9 @@ function isGroupedWithPrev(prev, curr, chatTitle, chatType, currentUsername) {
 export default function MessageList({
   chatId,
   messages,
+  hasMore = false,
+  isLoadingMore = false,
+  onLoadMore,
   chatTitle,
   chatType,
   currentUsername,
@@ -109,7 +112,7 @@ export default function MessageList({
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatId, messages.length, messages[messages.length - 1]?.id]);
+  }, [chatId, messages[messages.length - 1]?.id]);
 
   // Group thread replies by threadRootExternalId and hide them from the main channel feed
   const rootExtIds = new Set();
@@ -135,6 +138,18 @@ export default function MessageList({
 
   return (
     <div className="flex-1 overflow-y-auto py-4">
+      {hasMore && onLoadMore && (
+        <div className="flex justify-center pb-3">
+          <button
+            type="button"
+            disabled={isLoadingMore}
+            onClick={onLoadMore}
+            className="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50"
+          >
+            {isLoadingMore ? 'Загрузка...' : 'Загрузить более ранние'}
+          </button>
+        </div>
+      )}
       {visibleMessages.length === 0 ? (
         <div className="h-full flex flex-col items-center justify-center text-muted-foreground gap-2 px-4">
           <MessageSquareText className="h-8 w-8 opacity-30" />
