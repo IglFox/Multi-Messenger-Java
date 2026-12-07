@@ -1,22 +1,21 @@
 import {
-  Search,
-  Settings,
+  Bell,
+  ChevronDown,
   LogOut,
-  Sun,
-  Moon,
   MessageSquare,
-  X,
+  Moon,
+  Settings,
+  Sun,
 } from 'lucide-react';
 import { Avatar } from './ui/avatar.jsx';
-import { Badge, providerBadgeVariant } from './ui/badge.jsx';
 import { Tooltip } from './ui/tooltip.jsx';
 import {
   DropdownMenu,
-  DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from './ui/dropdown-menu.jsx';
 
 export default function TopBar({
@@ -25,152 +24,48 @@ export default function TopBar({
   accountsCount,
   theme,
   onToggleTheme,
-  searchQuery,
-  onSearchQueryChange,
-  onSearchSubmit,
-  searchResults,
-  onSelectSearchResult,
-  onClearSearch,
   onOpenAccounts,
   onLogout,
 }) {
   return (
-    <header className="h-12 shrink-0 bg-topbar text-topbar-foreground border-b border-border px-4 flex items-center justify-between gap-4 z-30">
-      {/* Brand */}
-      <div className="flex items-center gap-2.5 min-w-0">
-        <div className="h-7 w-7 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shrink-0">
-          <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} />
+    <header className="pt-3 px-3 sm:px-4 shrink-0 flex items-center justify-center z-30">
+      <div className="glass-pill rounded-full h-12 px-3 sm:px-4 flex items-center gap-3 sm:gap-4 max-w-full">
+        {/* Brand */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="h-7 w-7 rounded-full bg-gradient-to-br from-sky-400 to-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm shadow-blue-500/30">
+            <MessageSquare className="h-3.5 w-3.5" strokeWidth={2.2} />
+          </div>
+          <span className="text-sm font-semibold tracking-tight text-foreground truncate">
+            Multi-Messenger
+          </span>
         </div>
-        <span className="text-sm font-semibold tracking-tight truncate">
-          Multi-Messenger
-        </span>
-      </div>
 
-      {/* Global Search */}
-      <div className="relative flex-1 max-w-md">
-        <form onSubmit={onSearchSubmit} className="relative flex items-center">
-          <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 pointer-events-none" strokeWidth={1.75} />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchQueryChange(e.target.value)}
-            placeholder="Поиск по сообщениям..."
-            className="w-full h-8 rounded-lg bg-muted/70 border border-border pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:bg-background focus:border-primary focus:ring-2 focus:ring-primary/15 transition"
-          />
-          {(searchQuery || searchResults) && (
-            <button
-              type="button"
-              onClick={onClearSearch}
-              className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
-              title="Очистить поиск"
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </button>
-          )}
-        </form>
+        <div className="h-5 w-px bg-border shrink-0 hidden sm:block" />
 
-        {searchResults && (
-          <div className="absolute left-0 right-0 top-10 z-50 rounded-xl border border-border bg-popover text-popover-foreground shadow-xl overflow-hidden">
-            <div className="flex items-center justify-between px-3 py-2 bg-muted/60 border-b border-border text-[11px] text-muted-foreground">
-              <span>Найдено сообщений: {searchResults.length}</span>
-              <button
-                type="button"
-                onClick={onClearSearch}
-                className="text-primary hover:underline cursor-pointer font-medium"
-              >
-                Закрыть
-              </button>
-            </div>
-            <div className="max-h-80 overflow-y-auto divide-y divide-border">
-              {searchResults.length === 0 ? (
-                <div className="p-4 text-center text-xs text-muted-foreground">
-                  Ничего не найдено
-                </div>
-              ) : (
-                searchResults.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => onSelectSearchResult(m)}
-                    className="w-full p-3 text-left hover:bg-muted/60 transition cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <div className="flex items-center gap-2">
-                        <Badge variant={providerBadgeVariant(m.provider)}>{m.provider}</Badge>
-                        {m.senderName && (
-                          <span className="text-xs font-semibold text-foreground">{m.senderName}</span>
-                        )}
-                      </div>
-                      <span className="text-[10px] text-muted-foreground tabular-nums">
-                        {new Date(m.sentAt).toLocaleString([], {
-                          day: '2-digit',
-                          month: '2-digit',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
-                    <p className="text-xs text-foreground/90 line-clamp-2">{m.body}</p>
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Right actions */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        <Tooltip content={wsConnected ? 'WebSocket подключён' : 'WebSocket отключён'}>
-          <div className="hidden sm:flex items-center gap-1.5 h-7 px-2 rounded-lg border border-border bg-muted/40 text-[11px] font-medium text-muted-foreground">
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                wsConnected ? 'bg-emerald-500' : 'bg-zinc-400'
-              }`}
-            />
-            <span>{wsConnected ? 'Live' : 'Offline'}</span>
-          </div>
-        </Tooltip>
-
-        <Tooltip content={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}>
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="h-8 w-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition cursor-pointer"
-          >
-            {theme === 'dark' ? (
-              <Sun className="h-4 w-4" strokeWidth={1.75} />
-            ) : (
-              <Moon className="h-4 w-4" strokeWidth={1.75} />
-            )}
-          </button>
-        </Tooltip>
-
-        <Tooltip content="Подключённые аккаунты">
-          <button
-            type="button"
-            onClick={onOpenAccounts}
-            className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-muted-foreground hover:text-foreground hover:bg-muted transition cursor-pointer text-xs font-medium"
-          >
-            <Settings className="h-4 w-4" strokeWidth={1.75} />
-            {accountsCount > 0 && (
-              <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-semibold text-secondary-foreground tabular-nums">
-                {accountsCount}
-              </span>
-            )}
-          </button>
-        </Tooltip>
-
+        {/* User Profile Pill */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="ml-1 flex items-center gap-2 rounded-full p-0.5 hover:ring-2 hover:ring-border transition cursor-pointer outline-none"
+              className="flex items-center gap-2 rounded-full pl-1 pr-2.5 py-1 hover:bg-muted/70 transition cursor-pointer outline-none min-w-0"
             >
-              <Avatar name={user?.username || 'U'} size="sm" />
+              <Avatar
+                name={user?.username || 'U'}
+                size="sm"
+                status={wsConnected ? 'ONLINE' : 'OFFLINE'}
+              />
+              <div className="hidden sm:flex flex-col items-start text-left min-w-0 leading-tight">
+                <span className="text-xs font-semibold text-foreground truncate max-w-[130px]">
+                  {user?.username || 'Пользователь'}
+                </span>
+                <span className="text-[10px] text-muted-foreground truncate max-w-[130px]">
+                  @{user?.username || 'user'}
+                </span>
+              </div>
+              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent align="end" className="glass-pill">
             <DropdownMenuLabel>@{user?.username}</DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={onOpenAccounts}>
@@ -183,7 +78,7 @@ export default function TopBar({
               ) : (
                 <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
               )}
-              {theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+              {theme === 'dark' ? 'Светлое стекло' : 'Тёмное стекло'}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={onLogout} className="text-destructive focus:text-destructive">
@@ -192,6 +87,41 @@ export default function TopBar({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+
+        {/* WS / Notification indicator */}
+        <Tooltip content={wsConnected ? 'WebSocket: Live' : 'WebSocket: Offline'}>
+          <div className="relative h-8 w-8 rounded-full border border-border bg-muted/50 flex items-center justify-center text-muted-foreground shrink-0">
+            <Bell className="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span
+              className={`absolute top-1.5 right-1.5 h-2 w-2 rounded-full ring-2 ring-background ${
+                wsConnected ? 'bg-emerald-500' : 'bg-zinc-400'
+              }`}
+            />
+          </div>
+        </Tooltip>
+
+        {/* Theme Switch */}
+        <Tooltip content={theme === 'dark' ? 'Переключить на светлую тему' : 'Переключить на тёмную тему'}>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={theme === 'dark'}
+            onClick={onToggleTheme}
+            className="relative h-7 w-12 rounded-full border border-border bg-muted/70 p-0.5 transition cursor-pointer shrink-0 flex items-center"
+          >
+            <span
+              className={`h-5.5 w-5.5 rounded-full bg-foreground/90 text-background shadow-sm flex items-center justify-center transition-transform duration-200 ${
+                theme === 'dark' ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            >
+              {theme === 'dark' ? (
+                <Moon className="h-3 w-3" strokeWidth={2} />
+              ) : (
+                <Sun className="h-3 w-3" strokeWidth={2} />
+              )}
+            </span>
+          </button>
+        </Tooltip>
       </div>
     </header>
   );

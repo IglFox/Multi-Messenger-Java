@@ -47,10 +47,10 @@ export default function MessageComposer({
   }
 
   return (
-    <form onSubmit={onSubmit} className={compact ? 'p-3 border-t border-border' : 'px-5 pb-4 pt-2 shrink-0'}>
-      <div className="rounded-xl border border-input bg-card shadow-xs focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 transition overflow-hidden">
+    <form onSubmit={onSubmit} className={compact ? 'p-3 pt-2 shrink-0' : 'px-4 pb-3.5 pt-2 shrink-0'}>
+      <div className="rounded-2xl border border-border bg-muted/55 backdrop-blur-md shadow-xs focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/20 transition overflow-hidden">
         {replyingTo && (
-          <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/60 px-3 py-1.5 text-xs">
+          <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3.5 py-1.5 text-xs">
             <div className="min-w-0 truncate text-muted-foreground">
               <span className="font-semibold text-primary mr-1.5">
                 Ответ {replyingToName || 'на сообщение'}:
@@ -69,7 +69,7 @@ export default function MessageComposer({
         )}
 
         {showSubject && (
-          <div className="border-b border-border px-3 py-1.5">
+          <div className="border-b border-border px-3.5 py-1.5">
             <Input
               type="text"
               value={subject}
@@ -81,22 +81,60 @@ export default function MessageComposer({
           </div>
         )}
 
-        <Textarea
-          rows={compact ? 2 : 2}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={placeholder}
-          disabled={isSending}
-          className="border-0 bg-transparent shadow-none focus-visible:ring-0 px-3.5 py-2.5 text-sm min-h-[44px] max-h-36"
-        />
+        <div className="flex items-end gap-2 px-2.5 py-2">
+          {onAttachmentsChange && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isSending}
+                title="Прикрепить файл"
+                className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted shrink-0"
+              >
+                <Paperclip className="h-4 w-4" />
+              </Button>
+            </>
+          )}
+
+          <Textarea
+            rows={1}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={placeholder}
+            disabled={isSending}
+            className="border-0 bg-transparent shadow-none focus-visible:ring-0 px-1 py-1.5 text-sm min-h-[36px] max-h-32 resize-none flex-1"
+          />
+
+          <button
+            type="submit"
+            disabled={!value.trim() || isSending}
+            title="Отправить (Enter)"
+            className="h-8 w-8 rounded-full bg-primary hover:bg-primary/90 disabled:opacity-40 text-primary-foreground flex items-center justify-center shrink-0 transition active:scale-95 cursor-pointer shadow-sm shadow-blue-500/30"
+          >
+            {isSending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Send className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
 
         {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 px-3 pb-2">
+          <div className="flex flex-wrap gap-1.5 px-3.5 pb-2">
             {attachments.map((file, idx) => (
               <div
                 key={`${file.name}-${file.size}-${idx}`}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-1 text-xs text-foreground max-w-full"
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/60 px-2.5 py-0.5 text-xs text-foreground max-w-full"
               >
                 <Paperclip className="h-3 w-3 text-muted-foreground shrink-0" />
                 <span className="truncate max-w-[160px] font-medium">{file.name}</span>
@@ -118,65 +156,10 @@ export default function MessageComposer({
         )}
 
         {sendError && (
-          <div className="px-3 pb-1.5 text-xs text-destructive">
+          <div className="px-3.5 pb-2 text-xs text-destructive">
             {sendError}
           </div>
         )}
-
-        <div className="flex items-center justify-between px-3 py-1.5 bg-muted/30 border-t border-border/60">
-          <div className="flex items-center gap-2 min-w-0">
-            {onAttachmentsChange && (
-              <>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isSending}
-                  title="Прикрепить файл"
-                  className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0"
-                >
-                  <Paperclip className="h-3.5 w-3.5" />
-                </Button>
-              </>
-            )}
-            <span className="text-[11px] text-muted-foreground hidden sm:inline truncate">
-              {attachments.length > 0 && !value.trim() ? (
-                'Введите текст сообщения для отправки файлов'
-              ) : (
-                <>
-                  <kbd className="rounded border border-border bg-background px-1 py-0.5 text-[10px]">Enter</kbd> отправить •{' '}
-                  <kbd className="rounded border border-border bg-background px-1 py-0.5 text-[10px]">Shift+Enter</kbd> перенос
-                </>
-              )}
-            </span>
-          </div>
-          <Button
-            type="submit"
-            size="sm"
-            disabled={!value.trim() || isSending}
-            className="h-7 px-3 gap-1.5 shrink-0"
-          >
-            {isSending ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span className="text-xs">Отправка...</span>
-              </>
-            ) : (
-              <>
-                <Send className="h-3.5 w-3.5" />
-                <span className="text-xs">Отправить</span>
-              </>
-            )}
-          </Button>
-        </div>
       </div>
     </form>
   );

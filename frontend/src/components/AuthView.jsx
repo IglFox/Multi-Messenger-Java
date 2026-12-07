@@ -37,48 +37,49 @@ export default function AuthView({ onAuthenticated }) {
   }
 
   return (
-    <div className="min-h-dvh grid grid-cols-1 lg:grid-cols-2 bg-background text-foreground">
-      {/* Left editorial / product context panel */}
-      <div className="hidden lg:flex flex-col justify-between border-r border-border bg-muted/40 p-12">
-        <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center">
-            <MessageSquare className="h-4 w-4" strokeWidth={2} />
+    <div className="min-h-dvh glass-backdrop text-foreground flex items-center justify-center p-4 sm:p-8">
+      <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-2 glass-panel rounded-3xl overflow-hidden">
+        {/* Left editorial / product context panel */}
+        <div className="hidden lg:flex flex-col justify-between border-r border-border bg-muted/25 p-10">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-full bg-gradient-to-br from-sky-400 to-blue-600 text-white flex items-center justify-center shadow-sm shadow-blue-500/30">
+              <MessageSquare className="h-4 w-4" strokeWidth={2} />
+            </div>
+            <span className="text-sm font-semibold tracking-tight">Multi-Messenger</span>
           </div>
-          <span className="text-sm font-semibold tracking-tight">Multi-Messenger</span>
-        </div>
 
-        <div className="max-w-md space-y-6">
-          <h1 className="text-4xl font-semibold tracking-tight leading-[1.1] text-foreground">
-            Все рабочие и личные диалоги в одном месте.
-          </h1>
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            Подключайте Telegram, Mattermost и Email через единый интерфейс без переключения между окнами.
+          <div className="max-w-md space-y-6">
+            <h1 className="text-3xl font-semibold tracking-tight leading-[1.15] text-foreground">
+              Все рабочие и личные диалоги в одном месте.
+            </h1>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              Подключайте Telegram, Mattermost и Email через единый интерфейс без переключения между окнами.
+            </p>
+
+            <div className="space-y-3 pt-4 border-t border-border">
+              <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                <Layers className="h-4 w-4 text-primary shrink-0" strokeWidth={1.75} />
+                <span>Единая лента каналов, личных чатов и почтовых тредов</span>
+              </div>
+              <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                <Zap className="h-4 w-4 text-primary shrink-0" strokeWidth={1.75} />
+                <span>Мгновенная синхронизация сообщений по WebSocket</span>
+              </div>
+              <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                <ShieldCheck className="h-4 w-4 text-primary shrink-0" strokeWidth={1.75} />
+                <span>Шифрование токенов доступа AES-256-GCM на сервере</span>
+              </div>
+            </div>
+          </div>
+
+          <p className="text-xs text-muted-foreground">
+            Telegram, Mattermost, IMAPS / SMTP
           </p>
-
-          <div className="space-y-3 pt-2 border-t border-border">
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              <Layers className="h-4 w-4 text-primary shrink-0" strokeWidth={1.75} />
-              <span>Единая лента каналов, личных чатов и почтовых тредов</span>
-            </div>
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              <Zap className="h-4 w-4 text-primary shrink-0" strokeWidth={1.75} />
-              <span>Мгновенная синхронизация сообщений по WebSocket</span>
-            </div>
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              <ShieldCheck className="h-4 w-4 text-primary shrink-0" strokeWidth={1.75} />
-              <span>Шифрование токенов доступа AES-256-GCM на сервере</span>
-            </div>
-          </div>
         </div>
 
-        <p className="text-xs text-muted-foreground">
-          Telegram, Mattermost, IMAPS / SMTP
-        </p>
-      </div>
-
-      {/* Right auth form */}
-      <div className="flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-sm space-y-6">
+        {/* Right auth form */}
+        <div className="flex items-center justify-center px-6 py-10 sm:px-10">
+          <div className="w-full max-w-sm space-y-6">
           <div className="flex items-center gap-2.5 lg:hidden">
             <div className="h-8 w-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center">
               <MessageSquare className="h-4 w-4" strokeWidth={2} />
@@ -173,10 +174,11 @@ export default function AuthView({ onAuthenticated }) {
               </div>
             )}
 
-            <Button type="submit" disabled={loading} className="w-full">
+            <Button type="submit" disabled={loading} className="w-full rounded-full">
               {loading ? 'Загрузка...' : mode === 'login' ? 'Войти' : 'Создать аккаунт'}
             </Button>
           </form>
+          </div>
         </div>
       </div>
     </div>

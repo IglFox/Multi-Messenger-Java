@@ -80,10 +80,10 @@ export function Avatar({ name = '?', src = null, status = null, size = 'md', cla
     size === 'xs'
       ? 'h-5 w-5 text-[10px]'
       : size === 'sm'
-        ? 'h-7 w-7 text-xs'
+        ? 'h-8 w-8 text-xs'
         : size === 'lg'
-          ? 'h-9 w-9 text-sm'
-          : 'h-8 w-8 text-xs';
+          ? 'h-14 w-14 text-base'
+          : 'h-10 w-10 text-xs';
 
   const dotSizeClass = size === 'xs' ? 'h-1.5 w-1.5 ring-1' : size === 'sm' ? 'h-2 w-2 ring-2' : 'h-2.5 w-2.5 ring-2';
   const dotColor = status ? STATUS_DOT_CLASS[status] : null;

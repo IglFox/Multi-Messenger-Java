@@ -173,94 +173,109 @@ export default function MessageList({
             ? replyCountByRoot.get(msg.externalMessageId) || 0
             : 0;
 
+          const next = idx < visibleMessages.length - 1 ? visibleMessages[idx + 1] : null;
+          const isLastInGroup =
+            !next ||
+            !sameDay(msg.sentAt, next.sentAt) ||
+            !isGroupedWithPrev(msg, next, chatTitle, chatType, currentUsername);
+
           return (
-            <div key={msg.id}>
+            <div key={msg.id} className="px-4 sm:px-5">
               {showDateDivider && (
-                <div className="relative flex items-center my-4 px-5">
-                  <div className="flex-1 border-t border-border" />
-                  <span className="mx-3 rounded-full border border-border bg-background px-3 py-0.5 text-[11px] font-semibold text-muted-foreground shadow-2xs">
+                <div className="flex items-center justify-center my-4">
+                  <span className="rounded-full border border-border bg-muted/70 backdrop-blur-md px-3.5 py-1 text-[11px] font-medium text-muted-foreground shadow-xs">
                     {formatDayLabel(msg.sentAt)}
                   </span>
-                  <div className="flex-1 border-t border-border" />
                 </div>
               )}
 
               <div
                 className={cn(
-                  'group relative flex gap-3 px-5 py-1 hover:bg-muted/50 transition-colors',
-                  grouped ? 'pt-0.5' : 'pt-2.5',
-                  activeThreadId === msg.id && 'bg-accent/50'
+                  'group relative flex items-end gap-2.5',
+                  isOutgoing ? 'justify-end' : 'justify-start',
+                  grouped ? 'mt-1' : 'mt-3'
                 )}
               >
-                {/* Hover Action Bar (Mattermost style) */}
-                <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute right-5 -top-3 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-sm">
-                  <Tooltip content="Ответить">
-                    <button
-                      type="button"
-                      onClick={() => onReply(msg)}
-                      className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer"
-                    >
-                      <Reply className="h-3.5 w-3.5" />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content="Открыть тред">
-                    <button
-                      type="button"
-                      onClick={() => onOpenThread(msg)}
-                      className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer"
-                    >
-                      <MessageSquareText className="h-3.5 w-3.5" />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content="Переслать в другой чат">
-                    <button
-                      type="button"
-                      onClick={() => onForward(msg)}
-                      className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer"
-                    >
-                      <Forward className="h-3.5 w-3.5" />
-                    </button>
-                  </Tooltip>
-                </div>
+                {/* Incoming Avatar on bottom-left of group */}
+                {!isOutgoing && (
+                  <div className="w-8 shrink-0 flex justify-center">
+                    {isLastInGroup ? (
+                      <Avatar name={displayName} src={msg.senderAvatarUrl} size="sm" />
+                    ) : null}
+                  </div>
+                )}
 
-                {/* Left column: Avatar or compact timestamp */}
-                <div className="w-9 shrink-0 flex justify-center">
-                  {!grouped ? (
-                    <Avatar name={displayName} src={msg.senderAvatarUrl} size="md" className="mt-0.5" />
-                  ) : (
-                    <span className="opacity-0 group-hover:opacity-100 text-[10px] text-muted-foreground pt-1 select-none">
-                      {timeStr}
-                    </span>
+                {/* Bubble Container */}
+                <div
+                  className={cn(
+                    'relative max-w-[82%] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5 transition-all',
+                    isOutgoing
+                      ? 'bubble-outgoing rounded-br-md shadow-sm'
+                      : 'bubble-incoming rounded-bl-md text-foreground',
+                    activeThreadId === msg.id && 'ring-2 ring-sky-400/60'
                   )}
-                </div>
+                >
+                  {/* Hover Action Bar */}
+                  <div
+                    className={cn(
+                      'opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute -top-3.5 z-10 flex items-center gap-0.5 rounded-full border border-border bg-popover/95 backdrop-blur-md p-0.5 shadow-md',
+                      isOutgoing ? 'left-2' : 'right-2'
+                    )}
+                  >
+                    <Tooltip content="Ответить">
+                      <button
+                        type="button"
+                        onClick={() => onReply(msg)}
+                        className="h-6 w-6 rounded-full flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                      >
+                        <Reply className="h-3 w-3" />
+                      </button>
+                    </Tooltip>
+                    <Tooltip content="Открыть тред">
+                      <button
+                        type="button"
+                        onClick={() => onOpenThread(msg)}
+                        className="h-6 w-6 rounded-full flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                      >
+                        <MessageSquareText className="h-3 w-3" />
+                      </button>
+                    </Tooltip>
+                    <Tooltip content="Переслать в другой чат">
+                      <button
+                        type="button"
+                        onClick={() => onForward(msg)}
+                        className="h-6 w-6 rounded-full flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                      >
+                        <Forward className="h-3 w-3" />
+                      </button>
+                    </Tooltip>
+                  </div>
 
-                {/* Right column: Header + Body */}
-                <div className="flex-1 min-w-0">
-                  {!grouped && (
-                    <div className="flex items-baseline gap-2 mb-0.5">
-                      <span className="text-[13.5px] font-bold text-foreground">
-                        {displayName}
-                      </span>
-                      {isOutgoing && (
-                        <Badge variant="secondary" className="text-[9px] px-1.5 py-0">
-                          Вы
-                        </Badge>
-                      )}
-                      <span className="text-[11px] text-muted-foreground">{timeStr}</span>
+                  {/* Sender name for incoming group messages */}
+                  {!isOutgoing && !grouped && chatType !== 'PRIVATE' && (
+                    <div className="text-[11px] font-semibold text-sky-400 mb-1">
+                      {displayName}
                     </div>
                   )}
 
                   {msg.replyPreview && (
-                    <div className="mb-1.5 border-l-2 border-primary/60 pl-2.5 py-0.5 text-xs text-muted-foreground bg-muted/40 rounded-r line-clamp-1">
+                    <div
+                      className={cn(
+                        'mb-1.5 border-l-2 pl-2.5 py-0.5 text-xs rounded-r line-clamp-1',
+                        isOutgoing
+                          ? 'border-white/50 bg-white/10 text-white/85'
+                          : 'border-primary/60 bg-muted/40 text-muted-foreground'
+                      )}
+                    >
                       {msg.replyPreview}
                     </div>
                   )}
 
                   {msg.provider === 'EMAIL' ? (
-                    <div className="mt-1 rounded-lg border border-border bg-card/80 px-3.5 py-2.5 shadow-2xs">
+                    <div className="mt-0.5">
                       {msg.subject && (
-                        <div className="flex items-center gap-1.5 pb-2 mb-2 border-b border-border/70 text-[13px] font-semibold text-foreground">
-                          <Mail className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                        <div className="flex items-center gap-1.5 pb-2 mb-2 border-b border-border/60 text-[13px] font-semibold">
+                          <Mail className="h-3.5 w-3.5 text-amber-400 shrink-0" />
                           <span className="truncate">{msg.subject}</span>
                         </div>
                       )}
@@ -274,7 +289,7 @@ export default function MessageList({
                           const displayHeight = expanded ? measured : Math.min(measured, 420);
                           return (
                             <>
-                              <div className="overflow-hidden rounded-md border border-border/60 bg-white">
+                              <div className="overflow-hidden rounded-xl border border-border/60 bg-white">
                                 <iframe
                                   title={msg.subject || `Email ${msg.id}`}
                                   sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
@@ -303,7 +318,10 @@ export default function MessageList({
                                 <button
                                   type="button"
                                   onClick={() => toggleEmailExpand(msg.id)}
-                                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline cursor-pointer"
+                                  className={cn(
+                                    'mt-2 inline-flex items-center gap-1 text-xs font-medium hover:underline cursor-pointer',
+                                    isOutgoing ? 'text-white/90' : 'text-primary'
+                                  )}
                                 >
                                   {expanded ? (
                                     <>
@@ -327,7 +345,7 @@ export default function MessageList({
                           <>
                             <p
                               className={cn(
-                                'text-[13.5px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words [overflow-wrap:anywhere]',
+                                'text-[13.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]',
                                 isLong && !expanded && 'line-clamp-8'
                               )}
                             >
@@ -337,7 +355,10 @@ export default function MessageList({
                               <button
                                 type="button"
                                 onClick={() => toggleEmailExpand(msg.id)}
-                                className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline cursor-pointer"
+                                className={cn(
+                                  'mt-2 inline-flex items-center gap-1 text-xs font-medium hover:underline cursor-pointer',
+                                  isOutgoing ? 'text-white/90' : 'text-primary'
+                                )}
                               >
                                 {expanded ? (
                                   <>
@@ -359,12 +380,12 @@ export default function MessageList({
                   ) : (
                     <>
                       {msg.subject && (
-                        <div className="mb-1 inline-block rounded bg-amber-500/12 border border-amber-500/25 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                        <div className="mb-1 inline-block rounded-lg bg-amber-500/15 border border-amber-400/25 px-2 py-0.5 text-xs font-semibold text-amber-300">
                           {msg.subject}
                         </div>
                       )}
 
-                      <p className="text-[14px] leading-relaxed text-foreground/95 whitespace-pre-wrap break-words">
+                      <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                         {msg.body}
                       </p>
                     </>
@@ -372,19 +393,33 @@ export default function MessageList({
 
                   <AttachmentList attachments={msg.attachments} onAuthError={onAuthError} />
 
-                  {threadReplies > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenThread(msg)}
-                      className="mt-1.5 inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-accent transition cursor-pointer"
+                  <div className="mt-1 flex items-center justify-end gap-2">
+                    {threadReplies > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenThread(msg)}
+                        className={cn(
+                          'mr-auto inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium transition cursor-pointer',
+                          isOutgoing
+                            ? 'bg-white/15 text-white hover:bg-white/25'
+                            : 'bg-muted/80 text-primary hover:bg-muted'
+                        )}
+                      >
+                        <MessageSquareText className="h-2.5 w-2.5" />
+                        <span>
+                          {threadReplies} {pluralizeReplies(threadReplies)}
+                        </span>
+                      </button>
+                    )}
+                    <span
+                      className={cn(
+                        'text-[10px] tabular-nums select-none',
+                        isOutgoing ? 'text-white/75' : 'text-muted-foreground'
+                      )}
                     >
-                      <MessageSquareText className="h-3 w-3" />
-                      <span>
-                        {threadReplies} {pluralizeReplies(threadReplies)}
-                      </span>
-                      <span className="text-muted-foreground">• Открыть тред</span>
-                    </button>
-                  )}
+                      {timeStr}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
