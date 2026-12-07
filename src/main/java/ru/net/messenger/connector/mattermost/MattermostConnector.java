@@ -43,6 +43,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Коннектор Mattermost на базе официального REST API v4 и WebSocket API.
@@ -75,6 +78,13 @@ public class MattermostConnector extends AbstractMessengerConnector {
     private final Map<Long, String> accountUserIds = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CachedMmUser> userNameCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> dmPeerToChannelId = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, MattermostCredentials> activeCredentials = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, PresenceStatus> lastKnownStatuses = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService statusPoller = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "mm-status-poller");
+        t.setDaemon(true);
+        return t;
+    });
 
     public MattermostConnector(
             CryptoService cryptoService,
@@ -91,6 +101,7 @@ public class MattermostConnector extends AbstractMessengerConnector {
         this.chatRepository = chatRepository;
         this.realtimeEventService = realtimeEventService;
         this.transactionTemplate = transactionTemplate;
+        this.statusPoller.scheduleWithFixedDelay(this::pollActiveStatuses, 15, 15, TimeUnit.SECONDS);
     }
 
     @Override
@@ -118,6 +129,7 @@ public class MattermostConnector extends AbstractMessengerConnector {
             throw providerError("Unexpected /users/me response");
         }
         accountUserIds.put(account.getId(), mmUserId);
+        activeCredentials.put(account.getId(), creds);
         ensureWebSocketStarted(account.getId(), creds);
     }
 
@@ -125,6 +137,7 @@ public class MattermostConnector extends AbstractMessengerConnector {
     public List<ExternalChat> syncChats(ConnectedAccount account) {
         MattermostCredentials creds = readCredentials(account, MattermostCredentials.class);
         ConnectorNetworkGuard.validateHttpUrl(creds.serverUrl(), "Mattermost");
+        activeCredentials.put(account.getId(), creds);
         ensureWebSocketStarted(account.getId(), creds);
 
         JsonNode channels = getJson(creds, "/api/v4/users/me/channels");
@@ -321,9 +334,12 @@ public class MattermostConnector extends AbstractMessengerConnector {
     @Override
     public void disconnect(Long accountId) {
         accountUserIds.remove(accountId);
+        activeCredentials.remove(accountId);
         if (accountId != null) {
             String prefix = accountId + ":";
             userNameCache.keySet().removeIf(k -> k.startsWith(prefix));
+            dmPeerToChannelId.keySet().removeIf(k -> k.startsWith(prefix));
+            lastKnownStatuses.keySet().removeIf(k -> k.startsWith(prefix));
         }
         WebSocket ws = activeSockets.remove(accountId);
         if (ws != null) {
@@ -487,9 +503,60 @@ public class MattermostConnector extends AbstractMessengerConnector {
             return;
         }
         PresenceStatus status = mapMattermostStatus(data.path("status").asText(""));
-        final String targetChannelId = channelId;
+        lastKnownStatuses.put(accountId + ":" + mmUserId, status);
+        applyAndNotifyStatus(accountId, channelId, status);
+    }
+
+    private void pollActiveStatuses() {
+        for (Map.Entry<Long, MattermostCredentials> entry : activeCredentials.entrySet()) {
+            Long accountId = entry.getKey();
+            MattermostCredentials creds = entry.getValue();
+            try {
+                String prefix = accountId + ":";
+                List<String> peerIds = new ArrayList<>();
+                for (String key : dmPeerToChannelId.keySet()) {
+                    if (key.startsWith(prefix)) {
+                        peerIds.add(key.substring(prefix.length()));
+                    }
+                }
+                if (peerIds.isEmpty()) {
+                    String myMmId = getOrFetchMmUserId(accountId, creds);
+                    JsonNode channels = getJson(creds, "/api/v4/users/me/channels");
+                    if (channels.isArray()) {
+                        for (JsonNode ch : channels) {
+                            if ("D".equals(ch.path("type").asText(""))) {
+                                String peerId = extractDmPeerId(ch.path("name").asText(""), myMmId);
+                                if (peerId != null) {
+                                    dmPeerToChannelId.put(prefix + peerId, ch.path("id").asText());
+                                    peerIds.add(peerId);
+                                }
+                            }
+                        }
+                    }
+                }
+                if (peerIds.isEmpty()) {
+                    continue;
+                }
+                Map<String, PresenceStatus> latest = fetchUserStatuses(creds, peerIds);
+                for (Map.Entry<String, PresenceStatus> st : latest.entrySet()) {
+                    String key = prefix + st.getKey();
+                    PresenceStatus prev = lastKnownStatuses.put(key, st.getValue());
+                    if (prev != st.getValue()) {
+                        String channelId = dmPeerToChannelId.get(key);
+                        if (channelId != null) {
+                            applyAndNotifyStatus(accountId, channelId, st.getValue());
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("Mattermost status poll failed for account {}: {}", accountId, e.getMessage());
+            }
+        }
+    }
+
+    private void applyAndNotifyStatus(Long accountId, String channelId, PresenceStatus status) {
         var updated = transactionTemplate.execute(tx ->
-                chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, targetChannelId)
+                chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, channelId)
                         .map(chat -> {
                             chat.setPresenceStatus(status);
                             chatRepository.save(chat);
@@ -664,6 +731,7 @@ public class MattermostConnector extends AbstractMessengerConnector {
 
     @PreDestroy
     public void shutdown() {
+        statusPoller.shutdownNow();
         activeSockets.values().forEach(ws -> {
             try {
                 ws.sendClose(WebSocket.NORMAL_CLOSURE, "Shutdown");
