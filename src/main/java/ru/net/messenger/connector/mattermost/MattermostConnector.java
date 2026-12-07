@@ -405,7 +405,7 @@ public class MattermostConnector extends AbstractMessengerConnector {
             JsonNode event = objectMapper().readTree(rawJson);
             String eventType = event.path("event").asText();
             if ("status_change".equals(eventType)) {
-                handleStatusChangeEvent(accountId, event.path("data"));
+                handleStatusChangeEvent(accountId, creds, event.path("data"));
                 return;
             }
             if (!"posted".equals(eventType)) {
@@ -452,12 +452,33 @@ public class MattermostConnector extends AbstractMessengerConnector {
         }
     }
 
-    private void handleStatusChangeEvent(Long accountId, JsonNode data) {
+    private void handleStatusChangeEvent(Long accountId, MattermostCredentials creds, JsonNode data) {
         if (data == null || data.isMissingNode()) {
             return;
         }
         String mmUserId = data.path("user_id").asText("");
+        if (mmUserId.isBlank()) {
+            return;
+        }
         String channelId = dmPeerToChannelId.get(accountId + ":" + mmUserId);
+        if (channelId == null) {
+            try {
+                String myMmId = getOrFetchMmUserId(accountId, creds);
+                JsonNode channels = getJson(creds, "/api/v4/users/me/channels");
+                if (channels.isArray()) {
+                    for (JsonNode ch : channels) {
+                        if ("D".equals(ch.path("type").asText(""))) {
+                            String peerId = extractDmPeerId(ch.path("name").asText(""), myMmId);
+                            if (peerId != null) {
+                                dmPeerToChannelId.put(accountId + ":" + peerId, ch.path("id").asText());
+                            }
+                        }
+                    }
+                }
+                channelId = dmPeerToChannelId.get(accountId + ":" + mmUserId);
+            } catch (Exception ignored) {
+            }
+        }
         if (channelId == null) {
             return;
         }

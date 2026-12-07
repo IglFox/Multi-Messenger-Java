@@ -302,6 +302,15 @@ public class MessageService {
                     msg.setReplyPreview(resolvedPreview);
 
                     Message saved = messageRepository.save(msg);
+                    if (chat.getType() == ChatType.PRIVATE && ext.direction() == MessageDirection.INCOMING) {
+                        if (ext.senderAvatarPath() != null && !ext.senderAvatarPath().isBlank()) {
+                            chat.setAvatarPath(ext.senderAvatarPath());
+                        }
+                        if (ext.senderName() != null && !ext.senderName().isBlank()
+                                && !ext.senderName().startsWith("Telegram #")) {
+                            chat.setTitle(ext.senderName());
+                        }
+                    }
                     if (chat.getLastMessageAt() == null || timestamp.isAfter(chat.getLastMessageAt())) {
                         chat.setLastMessageAt(timestamp);
                     }

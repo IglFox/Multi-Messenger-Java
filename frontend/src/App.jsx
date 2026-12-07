@@ -121,14 +121,15 @@ export default function App() {
     setAccounts(accList);
     setAllChats(chatList);
     if (selectedChatIdRef.current) {
-      const stillExists = chatList.some((c) => c.id === selectedChatIdRef.current);
-      if (!stillExists) {
+      const updated = chatList.find((c) => c.id === selectedChatIdRef.current);
+      if (!updated) {
         setSelectedChat(null);
         setMessages([]);
         setActiveThread(null);
         setReplyingTo(null);
-        return;
+        return accList;
       }
+      setSelectedChat(updated);
       const msgs = await api.getMessages(selectedChatIdRef.current, 50);
       setMessages([...msgs].reverse());
     }
