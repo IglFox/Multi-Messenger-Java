@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 
 /**
@@ -56,6 +57,7 @@ public class TelegramSessionManager {
     private final Map<Long, CompletableFuture<Void>> readyFutures = new ConcurrentHashMap<>();
     private final Map<Long, CompletableFuture<String>> pendingCodes = new ConcurrentHashMap<>();
     private final Map<Long, CompletableFuture<String>> pendingPasswords = new ConcurrentHashMap<>();
+    private final ReentrantLock factoryLock = new ReentrantLock();
 
     private volatile SimpleTelegramClientFactory clientFactory;
 
@@ -209,16 +211,21 @@ public class TelegramSessionManager {
         }
     }
 
-    private synchronized SimpleTelegramClientFactory getFactory() {
-        if (clientFactory == null) {
-            try {
-                Init.init();
-                clientFactory = new SimpleTelegramClientFactory();
-            } catch (Throwable e) {
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to initialize TDLight native library", e);
+    private SimpleTelegramClientFactory getFactory() {
+        factoryLock.lock();
+        try {
+            if (clientFactory == null) {
+                try {
+                    Init.init();
+                    clientFactory = new SimpleTelegramClientFactory();
+                } catch (Throwable e) {
+                    throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to initialize TDLight native library", e);
+                }
             }
+            return clientFactory;
+        } finally {
+            factoryLock.unlock();
         }
-        return clientFactory;
     }
 
     private void handleUserStatusUpdate(Long accountId, TdApi.UpdateUserStatus update) {

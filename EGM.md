@@ -16,9 +16,9 @@ Client-server multi-messenger aggregator unifying Telegram (TDLib), Mattermost (
 
 ## Global Side Effects
 - **PostgreSQL**: Flyway executes DDL at startup; JPA repositories mutate `users`, `connected_accounts`, `chats`, `chat_members`, `messages`, and `attachments`.
-- **External Network & Stateful Sessions**: `TelegramConnector` initializes single-node TDLib native sessions (`windows_amd64` in `pom.xml`) under `./tdlib-sessions`; `MattermostConnector` maintains live in-memory WebSocket connections; `EmailConnector` is pull-on-demand (`UC-7`) via outbound IMAPS/SMTP connections (with SSRF private-IP blocking).
-- **Local Disk & Browser Storage**: `FileService` reads/writes/deletes attachment files under `./uploads` (single-node); the frontend persists `mm_jwt` (bearer token), `mm_user` (profile JSON), and `mm_theme` (`light`/`dark`) in `localStorage`.
+- **External Network & Stateful Sessions**: `TelegramConnector` initializes single-node TDLib native sessions (`${tdlight.classifier}` in `pom.xml`, defaulting to `windows_amd64` and `linux_amd64_gnu_ssl3` in `Dockerfile`) under `./tdlib-sessions`; `MattermostConnector` maintains live in-memory WebSocket connections and 15s presence polling; `EmailConnector` is pull-on-demand (`UC-7`) via outbound IMAPS/SMTP connections (with SSRF private-IP blocking).
+- **Local Disk, Single-Origin SPA & Browser Storage**: `FileService` reads/writes/deletes attachment and avatar files under `./uploads` (single-node); `Dockerfile` bundles `frontend/dist` into `src/main/resources/static` for single-origin serving on `:8080`; the frontend persists `mm_jwt` (bearer token), `mm_user` (profile JSON), and `mm_theme` (`light`/`dark`) in `localStorage`.
 
 ## System Verification
-- Backend: `mvn test` (unit/service tests; full runtime requires PostgreSQL 16 and TDLib natives)
+- Backend: `mvn test` (unit/service tests using `maven-dependency-plugin` + Surefire `-javaagent` for Mockito on Java 21; full runtime requires PostgreSQL 16 and TDLib natives)
 - Frontend: `npm run build` (in `frontend/`)

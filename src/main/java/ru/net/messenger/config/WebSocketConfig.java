@@ -56,7 +56,10 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
             @Override
             public Message<?> preSend(Message<?> message, MessageChannel channel) {
                 StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
-                if (accessor != null && StompCommand.CONNECT.equals(accessor.getCommand())) {
+                if (accessor == null) {
+                    return message;
+                }
+                if (StompCommand.CONNECT.equals(accessor.getCommand())) {
                     String authHeader = accessor.getFirstNativeHeader("Authorization");
                     if (authHeader == null || !authHeader.startsWith("Bearer ")) {
                         throw new IllegalArgumentException("Missing Authorization Bearer header in STOMP CONNECT");
@@ -67,6 +70,11 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     }
                     Long userId = claims.get("userId", Long.class);
                     accessor.setUser(new UsernamePasswordAuthenticationToken(userId.toString(), null, List.of()));
+                } else if (StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
+                    String destination = accessor.getDestination();
+                    if (accessor.getUser() == null || destination == null || !destination.startsWith("/user/queue/")) {
+                        throw new IllegalArgumentException("Unauthorized STOMP SUBSCRIBE destination");
+                    }
                 }
                 return message;
             }

@@ -9,9 +9,9 @@ if (Провайдер?) then (Telegram — UC-3)
   :Ввести номер телефона;
   |Backend (AccountController / AccountService)|
   :POST /api/accounts/TELEGRAM/connect;
-  :Проверить дубликат и создать\nзапись в connected_accounts;
+  :Проверить дубликат, зашифровать\ncredentials (AES-256-GCM + AAD) и\nсохранить connected_accounts (PENDING);
   |Коннектор (TelegramConnector / TDLib)|
-  :Запустить клиент TDLib\nи отправить номер телефона;
+  :Запустить клиент TDLib\nи отправить номер телефона\n(при ошибке — удалить запись);
   :Событие WAIT_CODE\n-> STOMP /user/queue/accounts;
   |Пользователь (Browser)|
   :Ввести код подтверждения;
@@ -31,10 +31,11 @@ elseif (Mattermost — UC-4) then
   :Ввести serverUrl и accessToken;
   |Backend (AccountController / AccountService)|
   :POST /api/accounts/MATTERMOST/connect;
+  :Зашифровать credentials (AES-256-GCM + AAD)\nи сохранить connected_accounts (ACTIVE);
   |Коннектор (MattermostConnector)|
   :GET /api/v4/users/me\n(проверка токена и URL);
   if (Токен валиден?) then (Нет)
-    :Вернуть 400 / 502;
+    :Удалить запись, вернуть 400 / 502;
     stop
   else (Да)
     :Запустить WebSocket-подписку;
@@ -43,18 +44,15 @@ else (Email — UC-5)
   :Ввести email, IMAP/SMTP,\nappPassword;
   |Backend (AccountController / AccountService)|
   :POST /api/accounts/EMAIL/connect;
+  :Зашифровать credentials (AES-256-GCM + AAD)\nи сохранить connected_accounts (ACTIVE);
   |Коннектор (EmailConnector)|
   :Проверить подключение IMAP\nи валидировать формат SMTP host/port;
   if (Подключение успешно?) then (Нет)
-    :Вернуть 502 Bad Gateway;
+    :Удалить запись, вернуть 502 Bad Gateway;
     stop
   else (Да)
   endif
 endif
-
-|PostgreSQL / CryptoService|
-:Зашифровать учётные данные\n(AES-256-GCM + AAD);
-:Сохранить connected_accounts\nсо статусом ACTIVE;
 
 |Пользователь (Browser)|
 :Отобразить подключённый аккаунт\n(201 / 200 AccountDto);

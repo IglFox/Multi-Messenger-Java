@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
+import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
@@ -67,6 +69,7 @@ public class MattermostConnector extends AbstractMessengerConnector {
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
     private final ApplicationEventPublisher eventPublisher;
@@ -74,8 +77,10 @@ public class MattermostConnector extends AbstractMessengerConnector {
     private final ChatRepository chatRepository;
     private final RealtimeEventService realtimeEventService;
     private final TransactionTemplate transactionTemplate;
+    private final ObjectProvider<SimpUserRegistry> simpUserRegistryProvider;
     private final Map<Long, WebSocket> activeSockets = new ConcurrentHashMap<>();
     private final Map<Long, String> accountUserIds = new ConcurrentHashMap<>();
+    private final Map<Long, String> accountOwnerUserIds = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CachedMmUser> userNameCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> dmPeerToChannelId = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, MattermostCredentials> activeCredentials = new ConcurrentHashMap<>();
@@ -93,7 +98,8 @@ public class MattermostConnector extends AbstractMessengerConnector {
             FileService fileService,
             ChatRepository chatRepository,
             RealtimeEventService realtimeEventService,
-            TransactionTemplate transactionTemplate
+            TransactionTemplate transactionTemplate,
+            ObjectProvider<SimpUserRegistry> simpUserRegistryProvider
     ) {
         super(cryptoService, objectMapper);
         this.eventPublisher = eventPublisher;
@@ -101,6 +107,7 @@ public class MattermostConnector extends AbstractMessengerConnector {
         this.chatRepository = chatRepository;
         this.realtimeEventService = realtimeEventService;
         this.transactionTemplate = transactionTemplate;
+        this.simpUserRegistryProvider = simpUserRegistryProvider;
         this.statusPoller.scheduleWithFixedDelay(this::pollActiveStatuses, 15, 15, TimeUnit.SECONDS);
     }
 
@@ -129,6 +136,9 @@ public class MattermostConnector extends AbstractMessengerConnector {
             throw providerError("Unexpected /users/me response");
         }
         accountUserIds.put(account.getId(), mmUserId);
+        if (account.getUser() != null && account.getUser().getId() != null) {
+            accountOwnerUserIds.put(account.getId(), account.getUser().getId().toString());
+        }
         activeCredentials.put(account.getId(), creds);
         ensureWebSocketStarted(account.getId(), creds);
     }
@@ -137,6 +147,9 @@ public class MattermostConnector extends AbstractMessengerConnector {
     public List<ExternalChat> syncChats(ConnectedAccount account) {
         MattermostCredentials creds = readCredentials(account, MattermostCredentials.class);
         ConnectorNetworkGuard.validateHttpUrl(creds.serverUrl(), "Mattermost");
+        if (account.getUser() != null && account.getUser().getId() != null) {
+            accountOwnerUserIds.put(account.getId(), account.getUser().getId().toString());
+        }
         activeCredentials.put(account.getId(), creds);
         ensureWebSocketStarted(account.getId(), creds);
 
@@ -508,8 +521,15 @@ public class MattermostConnector extends AbstractMessengerConnector {
     }
 
     private void pollActiveStatuses() {
+        SimpUserRegistry userRegistry = simpUserRegistryProvider.getIfAvailable();
         for (Map.Entry<Long, MattermostCredentials> entry : activeCredentials.entrySet()) {
             Long accountId = entry.getKey();
+            if (userRegistry != null) {
+                String ownerUserId = accountOwnerUserIds.get(accountId);
+                if (ownerUserId != null && userRegistry.getUser(ownerUserId) == null) {
+                    continue;
+                }
+            }
             MattermostCredentials creds = entry.getValue();
             try {
                 String prefix = accountId + ":";

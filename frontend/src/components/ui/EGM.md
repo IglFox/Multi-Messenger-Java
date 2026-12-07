@@ -23,7 +23,7 @@ Reusable, unstyled-primitive-backed UI components built on Radix UI primitives, 
 
 ## Side Effects
 - `[dialog.jsx:DialogContent]`, `[dropdown-menu.jsx:DropdownMenuContent]`, and `[tooltip.jsx:Tooltip]` render into `document.body` via Radix Portals.
-- No network requests, persistent storage, or global state mutations.
+- `[avatar.jsx:Avatar]` reads `mm_jwt` from `localStorage`, performs authenticated `fetch(src)` requests, creates `URL.createObjectURL(blob)` URLs, and caches them in module-level `avatarBlobCache` (`Map`).
 
 ## Verification
 - Run: `npm run build` (from `frontend/`)

@@ -23,6 +23,8 @@ if (Тип операции?) then (Отправка сообщения — UC-1
     |PostgreSQL & ./uploads|
     :Записать файл в ./uploads\n(вне @Transactional);
     :Сохранить метаданные в attachments\n(при ошибке БД — удалить файл);
+    |Внешний провайдер (TG / MM / Email)|
+    :Отправить вложение через\nMessengerConnector.sendAttachment()\n(при ошибке — откатить файл и запись);
   else (Нет)
   endif
   |Backend (MessageService / FileService)|

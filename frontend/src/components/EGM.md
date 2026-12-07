@@ -7,6 +7,7 @@ Domain-specific React components implementing authentication, chat navigation, m
 - `[AccountsModal.jsx:AccountsModal]` — Modal dialog for listing, syncing, deleting, and connecting Telegram (phone + code + 2FA), Mattermost (URL + PAT), and Email (IMAP/SMTP + app password) accounts.
 - `[AttachmentList.jsx:AttachmentList]`, `[AttachmentList.jsx:formatFileSize]` — Renders downloadable attachment chips with size formatting and loading/error states.
 - `[AuthView.jsx:AuthView]` — Login and registration view with tab switching and credential submission.
+- `[ErrorBoundary.jsx:ErrorBoundary]` — React error boundary class component catching render errors and offering page reload recovery.
 - `[ChatSidebar.jsx:ChatSidebar]` — Left navigation sidebar with local chat title filtering, provider filter tabs (`ALL`, `TELEGRAM`, `MATTERMOST`, `EMAIL`), collapsible `Channels` and `Direct Messages` sections, and account modal trigger.
 - `[ForwardModal.jsx:ForwardModal]` — Modal dialog to search and select a target chat across any provider for forwarding a message.
 - `[MessageComposer.jsx:MessageComposer]` — Message input form supporting Enter-to-send, Shift+Enter newline, reply preview bar, optional email subject field, and multi-file attachment staging.

@@ -14,12 +14,14 @@ Spring Boot runtime configuration and database migration resources for the `mult
   - `server.error.include-message`: `always`
   - `app.jwt`: `secret: ${JWT_SECRET}`, `expiration-ms: 86400000` (24 hours)
   - `app.encryption.key`: `${APP_ENCRYPTION_KEY}` (32-byte / 256-bit Base64 key)
-  - `app.telegram`: `api-id: ${TELEGRAM_API_ID:0}`, `api-hash: ${TELEGRAM_API_HASH:}`, `sessions-dir: ./tdlib-sessions`
+  - `app.telegram`: `api-id: ${TELEGRAM_API_ID:0}`, `api-hash: ${TELEGRAM_API_HASH:}`, `use-test-dc: ${TELEGRAM_USE_TEST_DC:false}`, `sessions-dir: ./tdlib-sessions`
+  - `app.security.allow-private-hosts`: `${APP_ALLOW_PRIVATE_HOSTS:false}`
   - `app.storage.uploads-dir`: `./uploads`
   - `logging.level.it.tdlight`: `WARN`
 - `application-dev.yml`: Development profile overrides:
   - `spring.datasource`: defaults to `jdbc:postgresql://localhost:5433/messenger` (`messenger`/`messenger`)
-  - `spring.jpa`: `show-sql: true`, `properties.hibernate.format_sql: true`
+  - `spring.jpa`: `show-sql: false`, `properties.hibernate.format_sql: true`
+  - `app.security.allow-private-hosts`: `true`
   - `app.jwt.secret` & `app.encryption.key`: fallback dev Base64 keys
 - `db`: [./db/EGM.md](./db/EGM.md) - Database schema migration resources.
 
@@ -29,7 +31,7 @@ Spring Boot runtime configuration and database migration resources for the `mult
 - Multipart upload payloads are bounded to `10MB` per file and per request.
 
 ## Side Effects
-- Reads environment variables (`SPRING_DATASOURCE_*`, `JWT_SECRET`, `APP_ENCRYPTION_KEY`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`) at startup.
+- Reads environment variables (`SPRING_DATASOURCE_*`, `JWT_SECRET`, `APP_ENCRYPTION_KEY`, `APP_ALLOW_PRIVATE_HOSTS`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_USE_TEST_DC`) at startup.
 - Configures local filesystem directories `./tdlib-sessions` (TDLib sessions) and `./uploads` (uploaded attachments), plus Flyway SQL execution against the configured PostgreSQL datasource.
 
 ## Verification

@@ -30,7 +30,7 @@
 | **Интеграции** | `tdlight-java` (официальный TDLib для личных аккаунтов Telegram), `Mattermost REST API v4 + WebSocket` (через `java.net.http.HttpClient` / WebSocket), `spring-boot-starter-mail` + Eclipse Angus Mail (`jakarta.mail` для IMAP/SMTP) |
 | **База данных** | PostgreSQL 16 (Docker Compose), Flyway |
 | **Frontend** | React, Vite, JavaScript (JSX), Tailwind CSS v4, `shadcn/ui` (Radix UI), `@stomp/stompjs`, `lucide-react` |
-| **Сборка и VSC** | Maven (`mvnw`), Git |
+| **Сборка и VSC** | Maven (`mvn`), Git |
 
 ---
 
@@ -70,20 +70,25 @@
 ```text
 Multi-Messenger-Java/
 ├── pom.xml                        # Maven-конфигурация (Java 21, Spring Boot, Security/JWT, JPA, Flyway)
-├── docker-compose.yml             # PostgreSQL 16 для локального запуска
+├── Dockerfile                     # Multi-stage сборка (frontend SPA + Java 21 backend)
+├── docker-compose.yml             # PostgreSQL 16 (5433:5432), Mattermost и app для локального/Docker-запуска
 ├── src/main/
 │   ├── java/ru/net/messenger/
 │   │   ├── config/                # Security, JWT, WebSocketConfig (STOMP + JWT)
 │   │   ├── domain/                # JPA-сущности (6 таблиц)
-│   │   │   └── enums/             # Перечисления (ProviderType, AccountStatus, ChatType, MessageDirection)
+│   │   │   └── enums/             # Перечисления (ProviderType, AccountStatus, ChatType, MessageDirection, PresenceStatus)
 │   │   ├── repo/                  # Spring Data JPA репозитории
 │   │   ├── dto/                   # DTO для REST с валидацией
-│   │   ├── service/               # UserService, AuthService, AccountService, ChatService, MessageService, FileService, CryptoService, IncomingMessageService, RealtimeEventService
+│   │   ├── service/               # UserService, AuthService, AccountService, ChatService, MessageService, FileService, CryptoService, RealtimeEventService
 │   │   ├── web/                   # Health, Auth, User, Account, Chat, Message, File контроллеры
-│   │   └── connector/             # MessengerConnector, AbstractMessengerConnector, ConnectorRegistry, TelegramConnector, MattermostConnector, EmailConnector
+│   │   └── connector/             # MessengerConnector, AbstractMessengerConnector, ConnectorRegistry, ConnectorNetworkGuard, ConnectorStartupListener, IncomingMessageEvent
+│   │       ├── telegram/          # TelegramConnector, TelegramSessionManager, TelegramMapper
+│   │       ├── mattermost/        # MattermostConnector
+│   │       └── email/             # EmailConnector
 │   └── resources/
 │       ├── application.yml        # Конфигурация Spring, PostgreSQL, Flyway, JWT, TDLib
-│       └── db/migration/          # Миграции Flyway (V1–V4)
+│       ├── application-dev.yml    # Dev-профиль (localhost:5433, allow-private-hosts=true)
+│       └── db/migration/          # Миграции Flyway (V1–V5)
 ├── frontend/                      # React + Vite + Tailwind CSS v4 + @stomp/stompjs
 ├── docs/                          # Документация проекта и материалы для отчёта по ГОСТ
 │   ├── README.md                  # Оглавление документации
@@ -91,10 +96,9 @@ Multi-Messenger-Java/
 │   ├── database.md                # Описание 6 таблиц БД и связей
 │   ├── use-cases.md               # Участники и 12 бизнес-процессов (UC-1…UC-12)
 │   ├── use-case.puml              # PlantUML Use Case диаграмма (12 сценариев)
-│   ├── er.puml                    # PlantUML ER-диаграмма (6 таблиц, V1–V4)
-│   ├── decisions/                 # Архитектурные решения (ADR-001…ADR-008)
-│   └── bpmn/                      # Схемы бизнес-процессов в нотации BPMN 2.0
-├── docs/                          # Архитектура, ER/Use-Case/BPMN, ADR, курсовая и отчёты
+│   ├── er.puml                    # PlantUML ER-диаграмма (6 таблиц, V1–V5)
+│   ├── decisions/                 # Архитектурные решения (ADR-001…ADR-011)
+│   ├── bpmn/                      # Схемы бизнес-процессов в нотации BPMN 2.0
 │   └── assets/                    # курсовая.PDF, uml_diagram.png, ви.png
 └── README.md
 ```
@@ -103,10 +107,10 @@ Multi-Messenger-Java/
 
 ## Быстрый старт
 
-### 1. Поднять PostgreSQL
+### 1. Поднять PostgreSQL (и тестовый Mattermost)
 
 ```bash
-docker compose up -d
+docker compose up -d postgres mattermost
 ```
 
 ### 2. Задать переменные окружения и запустить backend
@@ -119,10 +123,10 @@ export TELEGRAM_API_HASH=your_api_hash
 export JWT_SECRET=your_256bit_base64_secret
 export APP_ENCRYPTION_KEY=your_32byte_aes_key
 
-./mvnw spring-boot:run
+mvn spring-boot:run
 ```
 
-Backend стартует на `http://localhost:8080` (PostgreSQL в Docker слушает порт `5433`, тестовый Mattermost — `http://localhost:8065`). Миграции Flyway (`V1`–`V4`) применяются автоматически.
+Backend стартует на `http://localhost:8080` (PostgreSQL в Docker слушает порт `5433`, тестовый Mattermost — `http://localhost:8065`). Миграции Flyway (`V1`–`V5`) применяются автоматически.
 *(Работают REST API, вложения `/api/files`, WebSocket `/ws`, Telegram, Mattermost, Email и React-фронтенд `frontend/`.)*
 
 ### 3. Запустить frontend
@@ -154,11 +158,8 @@ npm run dev
 | Метод | Путь | Тело запроса | Ответ |
 |---|---|---|---|
 | `GET` | `/api/accounts` | — | `200 [AccountDto]` |
-| `POST` | `/api/accounts/telegram/start` | `{phone}` | `201 AccountDto` |
-| `POST` | `/api/accounts/telegram/{id}/code` | `{code}` | `200 AccountDto` |
-| `POST` | `/api/accounts/telegram/{id}/password` | `{password}` | `200 AccountDto` |
-| `POST` | `/api/accounts/mattermost` | `{serverUrl, accessToken}` | `201 AccountDto` |
-| `POST` | `/api/accounts/email` | `{email, imapHost, imapPort, smtpHost, smtpPort, appPassword}` | `201 AccountDto` |
+| `POST` | `/api/accounts/{provider}/connect` | JSON-реквизиты провайдера (`phone` / `serverUrl`+`accessToken` / `email`+IMAP/SMTP) | `201 AccountDto` |
+| `POST` | `/api/accounts/{id}/auth-step` | `{step, value}` (`code` / `password` для Telegram) | `200 AccountDto` |
 | `POST` | `/api/accounts/{id}/sync` | — | `200` |
 | `DELETE` | `/api/accounts/{id}` | — | `204` |
 
@@ -168,12 +169,13 @@ npm run dev
 |---|---|---|---|
 | `GET` | `/api/chats?provider=&accountId=` | — | `200 [ChatDto]` |
 | `GET` | `/api/chats/{id}` | — | `200 ChatDto` |
+| `GET` | `/api/chats/{id}/avatar` | — | `200 binary` |
 
 ### Сообщения, пересылка и поиск
 
 | Метод | Путь | Тело запроса | Ответ |
 |---|---|---|---|
-| `GET` | `/api/chats/{id}/messages?limit=` | — | `200 [MessageDto]` |
+| `GET` | `/api/chats/{id}/messages?before=&limit=` | — | `200 [MessageDto]` |
 | `POST` | `/api/chats/{id}/messages` | `{body, subject?, replyToMessageId?}` | `201 MessageDto` |
 | `POST` | `/api/messages/{id}/forward` | `{targetChatId}` | `201 MessageDto` |
 | `GET` | `/api/messages/search?q=` | — | `200 [MessageDto]` |
@@ -192,6 +194,7 @@ npm run dev
 |---|---|---|---|
 | `POST` | `/api/files` | `multipart/form-data` (`messageId`, `file`) | `201 AttachmentDto` |
 | `GET` | `/api/files/{id}` | — | `200 binary` |
+| `GET` | `/api/files/members/{id}/avatar` | — | `200 binary` |
 
 ### Коды ошибок
 
@@ -215,6 +218,7 @@ Endpoint: `/ws`. Авторизация — заголовок `Authorization: B
 |---|---|---|
 | `S → C` | `/user/queue/messages` | `MessageDto` (новое входящее или исходящее сообщение) |
 | `S → C` | `/user/queue/accounts` | `{accountId, provider, status}` (изменение статуса сессии Telegram) |
+| `S → C` | `/user/queue/presence` | `{chatId, presenceStatus, lastSeenAt}` (обновление статуса присутствия) |
 
 ---
 
@@ -224,8 +228,8 @@ Endpoint: `/ws`. Авторизация — заголовок `Authorization: B
 |---|---|---|
 | `users` | Пользователи системы | `id`, `username`, `email`, `password_hash`, `created_at` |
 | `connected_accounts` | Подключённые внешние аккаунты | `id`, `user_id` → `users`, `provider` (`TELEGRAM`/`MATTERMOST`/`EMAIL`), `account_identifier`, `encrypted_credentials`, `session_path`, `status`, `created_at` |
-| `chats` | Чаты и почтовые треды | `id`, `connected_account_id` → `connected_accounts`, `external_chat_id`, `type` (`PRIVATE`/`GROUP`/`EMAIL_THREAD`), `title`, `last_message_at` |
-| `chat_members` | Участники чатов / собеседники | `id`, `chat_id` → `chats`, `external_user_id`, `display_name`, `contact_handle` (username / email) |
+| `chats` | Чаты и почтовые треды | `id`, `connected_account_id` → `connected_accounts`, `external_chat_id`, `type` (`PRIVATE`/`GROUP`/`EMAIL_THREAD`), `title`, `avatar_path`, `presence_status`, `last_seen_at`, `last_message_at` |
+| `chat_members` | Участники чатов / собеседники | `id`, `chat_id` → `chats`, `external_user_id`, `display_name`, `contact_handle` (username / email), `avatar_path` |
 | `messages` | Сообщения и письма | `id`, `chat_id` → `chats`, `sender_member_id` → `chat_members`, `external_message_id`, `reply_to_external_id`, `thread_root_external_id`, `reply_preview`, `subject`, `body`, `direction` (`INCOMING`/`OUTGOING`), `sent_at` |
 | `attachments` | Вложения к сообщениям | `id`, `message_id` → `messages`, `file_name`, `mime_type`, `file_size`, `storage_path` |
 
@@ -256,7 +260,7 @@ Endpoint: `/ws`. Авторизация — заголовок `Authorization: B
 |---|---|
 | Определение области применения | Раздел «О проекте» и введение отчёта |
 | Бизнес-сущности и use cases (≥ 7 БП) | `UC-1`…`UC-12` ([docs/use-cases.md](docs/use-cases.md)), диаграммы в `docs/` |
-| Схема БД (≥ 5 таблиц) | 6 таблиц, миграции Flyway `V1`–`V4` (`src/main/resources/db/migration/V1__init.sql` … `V4__message_replies.sql`) |
+| Схема БД (≥ 5 таблиц) | 6 таблиц, миграции Flyway `V1`–`V5` (`src/main/resources/db/migration/V1__init.sql` … `V5__avatars_and_presence.sql`) |
 | Веб-интерфейс | `frontend/` (React + Vite + Tailwind CSS) |
 | Описание HTTP-методов (JSON) | Раздел «HTTP API» |
 | Серверная часть на Java (Spring + ORM) | Корень проекта (`pom.xml`, `src/main/java/...`), Spring Boot + JPA |

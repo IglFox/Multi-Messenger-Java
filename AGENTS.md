@@ -10,7 +10,8 @@ Multi-Messenger-Java/
 ├── EGM.md                     # Top-level EGM architectural blueprint
 ├── README.md                  # Project overview, setup, and course requirements
 ├── pom.xml                    # Java 21 + Spring Boot 3.4 Maven build
-├── docker-compose.yml         # PostgreSQL 16 service
+├── Dockerfile                 # Multi-stage Docker build (frontend SPA + Java 21 backend)
+├── docker-compose.yml         # PostgreSQL 16 (5433:5432), Mattermost, and app services
 ├── src/                       # Backend (Java 21, Spring Boot, Flyway, TDLib, JPA)
 │   └── main/java/ru/net/messenger/
 │       ├── config/            # SecurityConfig, JwtService, JwtAuthFilter, WebSocketConfig
@@ -23,7 +24,7 @@ Multi-Messenger-Java/
 │       ├── dto/               # Immutable Java record DTOs
 │       ├── repo/              # Spring Data JPA repositories (JOIN FETCH & tenant-scoped)
 │       ├── service/           # AccountService, ChatService, MessageService, FileService, CryptoService
-│       └── web/               # REST controllers (/api/auth, /api/accounts, /api/chats, /api/messages, /api/files)
+│       └── web/               # REST controllers (/api/auth, /api/users, /api/accounts, /api/chats, /api/messages, /api/files, /api/health)
 ├── frontend/                  # React 19 + Vite + Tailwind CSS v4 + shadcn/ui SPA
 │   └── src/
 │       ├── App.jsx            # Root shell (auth, theme, STOMP, chat/thread state)
@@ -33,10 +34,10 @@ Multi-Messenger-Java/
 └── docs/                      # Architecture, ER/Use-Case/BPMN diagrams, ADRs
     ├── README.md              # Documentation index
     ├── architecture.md        # System architecture & Spring/Java Core mapping
-    ├── database.md            # PostgreSQL schema & Flyway V1–V4 notes
+    ├── database.md            # PostgreSQL schema & Flyway V1–V5 notes
     ├── use-cases.md           # UC-1..UC-12 specifications
     ├── bpmn/                  # PlantUML BPMN 2.0 diagrams
-    ├── decisions/             # ADR-001..ADR-008
+    ├── decisions/             # ADR-001..ADR-011
     ├── assets/                # курсовая.PDF, uml_diagram.png, ви.png
     └── reports/               # Local EGM drift/review reports (gitignored)
 ```
@@ -45,7 +46,7 @@ For package-level contracts (`Interface`, `Invariants`, `Side Effects`), start a
 
 ## 2. Build, Run & Verification
 
-- **Database**: `docker compose up -d` (PostgreSQL 16 on `localhost:5432`)
+- **Database**: `docker compose up -d postgres mattermost` (PostgreSQL 16 on `localhost:5433` via `5433:5432`; use `docker compose up -d` for full-stack Docker with `.env`)
 - **Backend tests**: `mvn test`
 - **Backend run**: `mvn spring-boot:run` (listens on `:8080`, uses `application.yml` / `application-dev.yml`)
 - **Frontend dev**: `cd frontend && npm install && npm run dev` (proxies `/api` and `/ws` to `:8080`)
@@ -61,5 +62,5 @@ For package-level contracts (`Interface`, `Invariants`, `Side Effects`), start a
    - Validate all external Mattermost URLs and Email hosts/ports through `ConnectorNetworkGuard` (SSRF protection).
 4. **Idempotency**: Incoming, synced, and outgoing messages deduplicate on `(chat_id, external_message_id)`.
 5. **File Storage**: Uploads are capped at 10 MB, path-traversal-checked against `app.storage.uploads-dir` (`./uploads`), and served with `Content-Disposition: attachment` + `X-Content-Type-Options: nosniff`.
-6. **Single-Node Stateful Constraints**: `./tdlib-sessions`, `./uploads`, Mattermost WebSockets, and the in-memory STOMP broker assume a single backend node. `tdlight-natives` in `pom.xml` is pinned to `windows_amd64`.
+6. **Single-Node Stateful Constraints**: `./tdlib-sessions`, `./uploads`, Mattermost WebSockets, and the in-memory STOMP broker assume a single backend node. `tdlight-natives` in `pom.xml` is parameterized via `${tdlight.classifier}` (Docker `Dockerfile` builds with `linux_amd64_gnu_ssl3`, and in Docker on Windows TDLib sessions must live in a Linux named volume rather than an NTFS bind mount).
 7. **Git Hygiene**: Never commit `tdlib-sessions/`, `uploads/`, `.idea/`, `target/`, `frontend/node_modules/`, or `docs/reports/*`.

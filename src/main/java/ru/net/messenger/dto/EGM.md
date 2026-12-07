@@ -18,7 +18,8 @@ Defines immutable Java record DTOs for REST API requests, responses, and domain-
 ## Invariants
 - `[UserDto.java:UserDto]`, `[AccountDto.java:AccountDto]` - Never expose `User.passwordHash` or `ConnectedAccount.encryptedCredentials`
 - `[AttachmentDto.java:AttachmentDto.from]` - Always formats `downloadUrl` as `"/api/files/" + attachment.getId()`
-- `[MessageDto.java:MessageDto.from]` - Defensively copies `attachments` via `List.copyOf` (or `List.of()` when null)
+- `[ChatDto.java:ChatDto.from]` - Formats `avatarUrl` as `"/api/chats/" + chat.getId() + "/avatar"` when `chat.getAvatarPath()` is non-blank (otherwise `null`)
+- `[MessageDto.java:MessageDto.from]` - Defensively copies `attachments` via `List.copyOf` (or `List.of()` when null) and formats `senderAvatarUrl` as `"/api/files/members/" + senderMember.getId() + "/avatar"` when `senderMember.getAvatarPath()` is non-blank
 - `[CreateUserRequest.java:CreateUserRequest]`, `[LoginRequest.java:LoginRequest]`, `[SendMessageRequest.java:SendMessageRequest]`, `[ForwardMessageRequest.java:ForwardMessageRequest]` - Enforce Jakarta Validation constraints (`@NotBlank`, `@Email`, `@Size`, `@NotNull`)
 
 ## Side Effects

@@ -17,7 +17,7 @@ Accepted
 2. **Локальное кэширование и защищённая раздача аватарок:**
    - Коннекторы скачивают аватарки (`TelegramMapper.downloadAvatar` из TDLib, `MattermostConnector.downloadUserAvatar` через REST `/api/v4/users/{id}/image`) в `./uploads/avatars/` через `FileService`.
    - Раздача идёт через `GET /api/chats/{id}/avatar` и `GET /api/files/members/{id}/avatar` с проверкой владельца `userId`, `Cache-Control: private, max-age=300` и защитой от path traversal.
-   - На фронтенде `Avatar.jsx` загружает изображения с JWT-заголовком `Authorization: Bearer`, кэширует `objectUrl` в памяти и при отсутствии/ошибке автоматически откатывается к цветным инициалам.
+   - На фронтенде `avatar.jsx` загружает изображения с JWT-заголовком `Authorization: Bearer`, кэширует `objectUrl` в памяти и при отсутствии/ошибке автоматически откатывается к цветным инициалам.
 3. **Обновление имён:** в `TelegramMapper` и `MattermostConnector` добавлен 5-минутный TTL на кэши пользователей/чатов (+ инвалидация по `UpdateUser`/`UpdateChatTitle`), а `MessageService.ensureMember` обновляет `displayName` при любом изменении реального имени, не только при замене заглушки.
 4. **Live-статусы и STOMP `/user/queue/presence`:**
    - Telegram обновляет статус по `TdApi.UpdateUserStatus` и при `syncChats`.

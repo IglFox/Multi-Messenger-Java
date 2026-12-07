@@ -4,11 +4,11 @@
 React 19 single-page application for the Multi-Messenger unified inbox (Telegram, Mattermost, Email). Coordinates JWT authentication, REST API communication, real-time STOMP-over-WebSocket updates, theme persistence, multi-provider chat navigation, message composition with attachments, threads, forwarding, and global search.
 
 ## Interface
-- `[main.jsx]` — Mounts `[App.jsx:App]` inside React `StrictMode` on `#root` and imports `./index.css`.
+- `[main.jsx]` — Mounts `[App.jsx:App]` wrapped in `[ErrorBoundary.jsx:ErrorBoundary]` inside React `StrictMode` on `#root` and imports `./index.css`.
 - `[App.jsx:App]` — Root application shell managing auth state, theme, accounts, chats, active chat messages, draft/thread composers, search results, modals, and STOMP subscription lifecycle.
 - `[api.js:getSavedAuth]`, `[api.js:saveAuth]`, `[api.js:clearAuth]` — JWT (`mm_jwt`) and user (`mm_user`) persistence helpers in `localStorage`.
-- `[api.js:getFileDownloadUrl]`, `[api.js:api]` — REST client covering auth (`/api/auth/*`), accounts (`/api/accounts/*`), chats (`/api/chats/*`), messages (`/api/messages/*`), and file upload/download (`/api/files/*`).
-- `[stomp.js:createStompClient]` — Configures and activates a `@stomp/stompjs` `Client` on `/ws` with Bearer auth, subscribing to `/user/queue/messages` and `/user/queue/accounts`.
+- `[api.js:getFileDownloadUrl]`, `[api.js:api]` — REST client covering auth (`/api/auth/*`), accounts (`/api/accounts/*`), chats (`/api/chats/*`), messages (`/api/messages/*`), and file/avatar upload & download (`/api/files/*`, `api.downloadFile(idOrUrl, fileName)`).
+- `[stomp.js:createStompClient]` — Configures and activates a `@stomp/stompjs` `Client` on `/ws` with Bearer auth, subscribing to `/user/queue/messages`, `/user/queue/accounts`, and `/user/queue/presence`.
 - Subdirectories:
   - `./components/EGM.md` — Domain UI components (auth, sidebar, message feed, composer, threads, modals, top bar).
   - `./lib/EGM.md` — Shared class-name utility (`cn`).

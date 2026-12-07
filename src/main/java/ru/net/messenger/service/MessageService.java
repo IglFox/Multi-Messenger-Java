@@ -7,6 +7,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -243,6 +244,7 @@ public class MessageService {
      * Единый приёмник входящих push-сообщений от коннекторов (TDLib, Mattermost WS).
      * Транзакция БД короткая; дисковый I/O (FileService) и push в STOMP выполняются вне/после транзакции.
      */
+    @Async("incomingEventExecutor")
     @EventListener
     public void onIncomingMessage(IncomingMessageEvent event) {
         if (event == null || event.message() == null) {

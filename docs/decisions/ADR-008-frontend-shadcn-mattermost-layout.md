@@ -44,6 +44,6 @@ Accepted
 - Отклонено: модель Mattermost с изолированной правой панелью треда лучше соответствует целевой компоновке.
 
 ## Consequences
-- Фронтенд разбит на модульные компоненты (`AuthView`, `TopBar`, `ChatSidebar`, `MessageList`, `MessageComposer`, `ThreadPanel`, `AccountsModal`, `ForwardModal`, `AttachmentList`) и переиспользуемые UI-примитивы в `frontend/src/components/ui/`.
+- Фронтенд разбит на модульные компоненты (`AuthView`, `ErrorBoundary`, `TopBar`, `ChatSidebar`, `MessageList`, `MessageComposer`, `ThreadPanel`, `AccountsModal`, `ForwardModal`, `AttachmentList`) и переиспользуемые UI-примитивы в `frontend/src/components/ui/`.
 - Требуется перезапуск Spring Boot бэкенда, чтобы клиент получал `externalMessageId` в `MessageDto` для точной привязки тредов.
 - Если корневое сообщение треда старше загруженных 50 сообщений, ответ не теряется и остаётся видимым в основной ленте с `replyPreview`.

@@ -1,7 +1,7 @@
 # messenger
 
 ## Overview
-Root Spring Boot application package (`ru.net.messenger`) containing `[MessengerApplication.java:MessengerApplication]` (`main` entry point via `SpringApplication.run`) and grouping the configuration, connector, domain, DTO, repository, service, and web controller layers.
+Root Spring Boot application package (`ru.net.messenger`) containing `[MessengerApplication.java:MessengerApplication]` (`main` entry point via `SpringApplication.run`, `@EnableAsync`, and the bounded `incomingEventExecutor` `ThreadPoolTaskExecutor` bean: core 4, max 16, queue 500, prefix `incoming-event-`) and grouping the configuration, connector, domain, DTO, repository, service, and web controller layers.
 
 ## Subdirectories & Boundaries
 - `config`: `./config/EGM.md` - Stateless JWT authentication, Spring Security filter chain, password encoding, and STOMP WebSocket configuration

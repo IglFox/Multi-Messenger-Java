@@ -53,6 +53,7 @@ public class TelegramConnector extends AbstractMessengerConnector {
     private final ApplicationEventPublisher eventPublisher;
     private final Set<Long> selfSentAttachmentIds = ConcurrentHashMap.newKeySet();
     private final Set<Long> avatarSyncInProgress = ConcurrentHashMap.newKeySet();
+    private final Map<Long, Instant> avatarSyncCooldownUntil = new ConcurrentHashMap<>();
 
     public TelegramConnector(
             CryptoService cryptoService,
@@ -412,6 +413,10 @@ public class TelegramConnector extends AbstractMessengerConnector {
             SimpleTelegramClient client,
             List<PendingAvatar> pendingAvatars
     ) {
+        Instant cooldown = avatarSyncCooldownUntil.get(accountId);
+        if (cooldown != null && Instant.now().isBefore(cooldown)) {
+            return;
+        }
         if (pendingAvatars.isEmpty() || !avatarSyncInProgress.add(accountId)) {
             return;
         }
@@ -443,7 +448,8 @@ public class TelegramConnector extends AbstractMessengerConnector {
                             );
                         }
                     } catch (IllegalStateException e) {
-                        log.warn("Stopping background Telegram avatar sync for account {} ({}/{}) due to rate limit or timeout",
+                        avatarSyncCooldownUntil.put(accountId, Instant.now().plusSeconds(600));
+                        log.warn("Stopping background Telegram avatar sync for account {} ({}/{}) due to rate limit or timeout; cooling down for 10m",
                                 accountId, i + 1, pendingAvatars.size());
                         break;
                     } catch (Exception e) {
