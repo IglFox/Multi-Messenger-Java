@@ -60,6 +60,15 @@ public class Chat {
     @Column(name = "last_synced_at")
     private Instant lastSyncedAt;
 
+    @Column(name = "last_read_outbox_external_id", length = 255)
+    private String lastReadOutboxExternalId;
+
+    @Column(name = "last_read_inbox_external_id", length = 255)
+    private String lastReadInboxExternalId;
+
+    @Column(name = "unread_count", nullable = false)
+    private int unreadCount = 0;
+
     protected Chat() {
     }
 
@@ -152,5 +161,29 @@ public class Chat {
 
     public void setLastSyncedAt(Instant lastSyncedAt) {
         this.lastSyncedAt = lastSyncedAt;
+    }
+
+    public String getLastReadOutboxExternalId() {
+        return lastReadOutboxExternalId;
+    }
+
+    public void setLastReadOutboxExternalId(String lastReadOutboxExternalId) {
+        this.lastReadOutboxExternalId = lastReadOutboxExternalId;
+    }
+
+    public String getLastReadInboxExternalId() {
+        return lastReadInboxExternalId;
+    }
+
+    public void setLastReadInboxExternalId(String lastReadInboxExternalId) {
+        this.lastReadInboxExternalId = lastReadInboxExternalId;
+    }
+
+    public int getUnreadCount() {
+        return unreadCount;
+    }
+
+    public void setUnreadCount(int unreadCount) {
+        this.unreadCount = Math.max(0, unreadCount);
     }
 }

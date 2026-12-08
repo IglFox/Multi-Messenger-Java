@@ -10,16 +10,21 @@ import ru.net.messenger.domain.enums.ProviderType;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 
 /**
  * Унифицированный поток событий от коннекторов к сервисному слою.
  */
 public sealed interface ConnectorEvent permits
         ConnectorEvent.MessageUpsertedEvent,
+        ConnectorEvent.MessageEditedEvent,
+        ConnectorEvent.MessageDeletedEvent,
+        ConnectorEvent.ChatReadStateUpdatedEvent,
         ConnectorEvent.ChatUpsertedEvent,
         ConnectorEvent.PresenceUpdatedEvent,
         ConnectorEvent.AccountStatusChangedEvent,
-        ConnectorEvent.AccountRateLimitedEvent {
+        ConnectorEvent.AccountRateLimitedEvent,
+        ConnectorEvent.SelfPresenceChangedEvent {
 
     Long accountId();
 
@@ -71,6 +76,41 @@ public sealed interface ConnectorEvent permits
             ProviderType provider,
             Instant blockedUntil,
             String reason
+    ) implements ConnectorEvent {
+    }
+
+    record SelfPresenceChangedEvent(
+            Long accountId,
+            PresenceStatus status,
+            boolean manual
+    ) implements ConnectorEvent {
+    }
+
+    record MessageEditedEvent(
+            Long accountId,
+            String externalChatId,
+            String externalMessageId,
+            String newBody,
+            Instant editedAt
+    ) implements ConnectorEvent {
+    }
+
+    record MessageDeletedEvent(
+            Long accountId,
+            String externalChatId,
+            List<String> externalMessageIds
+    ) implements ConnectorEvent {
+        public MessageDeletedEvent {
+            externalMessageIds = externalMessageIds != null ? List.copyOf(externalMessageIds) : List.of();
+        }
+    }
+
+    record ChatReadStateUpdatedEvent(
+            Long accountId,
+            String externalChatId,
+            String lastReadOutboxExternalId,
+            String lastReadInboxExternalId,
+            Integer unreadCount
     ) implements ConnectorEvent {
     }
 }

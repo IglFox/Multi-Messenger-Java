@@ -12,9 +12,24 @@ public record ExternalChatDto(
         Instant lastMessageAt,
         String avatarPath,
         PresenceStatus presenceStatus,
-        Instant lastSeenAt
+        Instant lastSeenAt,
+        String lastReadOutboxExternalId,
+        String lastReadInboxExternalId,
+        Integer unreadCount
 ) {
     public ExternalChatDto(String externalChatId, ChatType type, String title, Instant lastMessageAt) {
-        this(externalChatId, type, title, lastMessageAt, null, null, null);
+        this(externalChatId, type, title, lastMessageAt, null, null, null, null, null, null);
+    }
+
+    public ExternalChatDto(
+            String externalChatId,
+            ChatType type,
+            String title,
+            Instant lastMessageAt,
+            String avatarPath,
+            PresenceStatus presenceStatus,
+            Instant lastSeenAt
+    ) {
+        this(externalChatId, type, title, lastMessageAt, avatarPath, presenceStatus, lastSeenAt, null, null, null);
     }
 }

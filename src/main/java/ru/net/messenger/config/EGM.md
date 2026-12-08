@@ -7,7 +7,8 @@ Configures stateless JWT authentication, Spring Security filter chain, password 
 - `[JwtService.java:JwtService]` - Generates and parses HMAC-SHA256 JWT tokens (`generateToken`, `parseValidClaims`)
 - `[JwtAuthFilter.java:JwtAuthFilter]` - `OncePerRequestFilter` extracting Bearer JWTs and setting `SecurityContextHolder` principal to `Long userId`
 - `[SecurityConfig.java:SecurityConfig]` - Spring `@Configuration` providing `securityFilterChain` and `BCryptPasswordEncoder` `passwordEncoder`
-- `[WebSocketConfig.java:WebSocketConfig]` - `@EnableWebSocketMessageBroker` configuration registering `/ws` STOMP endpoint, `/topic` and `/queue` simple broker, and STOMP `CONNECT`/`SUBSCRIBE` interceptor
+- `[WebSocketConfig.java:WebSocketConfig]` - `@EnableWebSocketMessageBroker` configuration registering `/ws` STOMP endpoint, `/topic` and `/queue` simple broker, `/app` application destination prefix, and STOMP `CONNECT`/`SUBSCRIBE` interceptor
+- `[WebSocketPresenceListener.java:WebSocketPresenceListener]` - `@EventListener` for `SessionConnectEvent` and `SessionDisconnectEvent` forwarding STOMP session lifecycle to `SelfPresenceService`
 
 ## Invariants
 - `[JwtAuthFilter.java:JwtAuthFilter]` - Must not be annotated with `@Component` so Spring Boot does not double-register it outside `SecurityFilterChain`

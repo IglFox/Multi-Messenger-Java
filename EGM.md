@@ -4,11 +4,11 @@
 Client-server multi-messenger aggregator unifying Telegram (TDLib), Mattermost (REST + WebSocket), and Email (IMAPS + SMTP) into a single inbox. The backend is a Java 21 + Spring Boot 3 monolith using Virtual Threads, stateless JWT + STOMP WebSocket authentication, Flyway-managed PostgreSQL 16 storage, AES-256-GCM credential encryption, and local `./uploads` attachment storage. The frontend is a React 19 + Vite + Tailwind CSS + shadcn/ui SPA communicating over `/api/*` and `/ws`.
 
 ## Subdirectories & System Boundaries
-- `src`: [./src/EGM.md](./src/EGM.md) - Java 21 Spring Boot backend (`config`, `connector` with `model`/`event`/`capability`, `domain`, `dto`, `repo`, `service` including `IngestionService` & `HistorySyncService`, `web`) and `resources` (`application*.yml`, Flyway `V1`–`V6` SQL migrations).
+- `src`: [./src/EGM.md](./src/EGM.md) - Java 21 Spring Boot backend (`config`, `connector` with `model`/`event`/`capability`, `domain`, `dto`, `repo`, `service` including `IngestionService`, `HistorySyncService` & `SelfPresenceService`, `web`) and `resources` (`application*.yml`, Flyway `V1`–`V7` SQL migrations).
 - `frontend`: [./frontend/EGM.md](./frontend/EGM.md) - React 19 + Vite + Tailwind CSS + shadcn/ui SPA (`App.jsx`, `api.js`, `stomp.js`, `components`, `lib`).
 
 ## Global Invariants
-- **Schema Integrity**: Hibernate runs with `ddl-auto: validate`; Flyway migrations (`V1`–`V6`) in `src/main/resources/db/migration` must match JPA entities in `src/main/java/ru/net/messenger/domain`.
+- **Schema Integrity**: Hibernate runs with `ddl-auto: validate`; Flyway migrations (`V1`–`V7`) in `src/main/resources/db/migration` must match JPA entities in `src/main/java/ru/net/messenger/domain`.
 - **Transaction & I/O Isolation**: External messenger network calls (`AccountService`, `ChatService`, `MessageService`, `HistorySyncService`) execute outside database transactions via `TransactionTemplate` so HikariCP connections are not held during remote I/O; `connector/` is isolated from `repo/`, `web/`, and `jakarta.persistence` (verified by `ArchitectureRulesTest`).
 - **Idempotency & Ownership**: Incoming and outgoing messages deduplicate on `(chat_id, external_message_id)` (`uq_messages_chat_external_id`); all REST endpoints scope data access by authenticated `userId` (`@AuthenticationPrincipal`).
 - **Credential & File Security**: Provider credentials (`TELEGRAM`, `MATTERMOST`, `EMAIL`) are encrypted with AES-256-GCM using Additional Authenticated Data (`AAD`) `user:<userId>:<PROVIDER>`; file uploads are capped at 10 MB, validated against `app.storage.uploads-dir` traversal, and served with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.

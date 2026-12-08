@@ -65,7 +65,7 @@ export default function ChatSidebar({
 
   const filtered = chats.filter((c) => {
     if (activeTab === 'PRIVATE' && c.type !== 'PRIVATE') return false;
-    if (activeTab === 'UNREAD' && !unreadChatIds.has(c.id)) return false;
+    if (activeTab === 'UNREAD' && !unreadChatIds.has(c.id) && !(c.unreadCount > 0)) return false;
     if (activeTab === 'GROUPS' && c.type === 'PRIVATE') return false;
     if (query && !c.title?.toLowerCase().includes(query)) return false;
     return true;
@@ -112,7 +112,9 @@ export default function ChatSidebar({
         <div className="flex items-center gap-1 rounded-full bg-muted/55 border border-border p-1">
           {TABS.map((tab) => {
             const active = activeTab === tab.id;
-            const unreadCount = tab.id === 'UNREAD' ? unreadChatIds.size : 0;
+            const unreadCount = tab.id === 'UNREAD'
+              ? chats.filter((c) => unreadChatIds.has(c.id) || (c.unreadCount > 0)).length
+              : 0;
             return (
               <button
                 key={tab.id}
@@ -279,10 +281,16 @@ function ChatCard({ chat, active, unread, onSelect }) {
         </div>
         <div className="flex items-center justify-between gap-2 mt-0.5">
           <span className="text-[11px] text-muted-foreground truncate">
-            {CHAT_TYPE_SUBTITLE[chat.type] || chat.provider}
+            {chat.lastMessagePreview || CHAT_TYPE_SUBTITLE[chat.type] || chat.provider}
           </span>
-          {unread && (
-            <span className="h-2 w-2 rounded-full bg-primary shrink-0" />
+          {(chat.unreadCount > 0 || unread) && (
+            chat.unreadCount > 0 ? (
+              <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-primary text-primary-foreground text-[10px] font-semibold flex items-center justify-center shrink-0 tabular-nums">
+                {chat.unreadCount > 99 ? '99+' : chat.unreadCount}
+              </span>
+            ) : (
+              <span className="h-2 w-2 rounded-full bg-primary shrink-0" />
+            )
           )}
         </div>
       </div>

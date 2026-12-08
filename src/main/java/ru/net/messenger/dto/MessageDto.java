@@ -21,8 +21,29 @@ public record MessageDto(
         String replyToExternalId,
         String threadRootExternalId,
         String replyPreview,
-        List<AttachmentDto> attachments
+        List<AttachmentDto> attachments,
+        Instant editedAt,
+        Instant deletedAt
 ) {
+    public MessageDto(
+            Long id,
+            Long chatId,
+            String externalMessageId,
+            ProviderType provider,
+            String senderName,
+            String senderAvatarUrl,
+            String subject,
+            String body,
+            MessageDirection direction,
+            Instant sentAt,
+            String replyToExternalId,
+            String threadRootExternalId,
+            String replyPreview,
+            List<AttachmentDto> attachments
+    ) {
+        this(id, chatId, externalMessageId, provider, senderName, senderAvatarUrl, subject, body, direction, sentAt,
+                replyToExternalId, threadRootExternalId, replyPreview, attachments, null, null);
+    }
     public static MessageDto from(Message message) {
         return from(message, List.of());
     }
@@ -51,7 +72,9 @@ public record MessageDto(
                 message.getReplyToExternalId(),
                 message.getThreadRootExternalId(),
                 message.getReplyPreview(),
-                attachments != null ? List.copyOf(attachments) : List.of()
+                attachments != null ? List.copyOf(attachments) : List.of(),
+                message.getEditedAt(),
+                message.getDeletedAt()
         );
     }
 }

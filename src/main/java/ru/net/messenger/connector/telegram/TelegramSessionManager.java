@@ -23,8 +23,10 @@ import ru.net.messenger.connector.event.ConnectorEventSink;
 import ru.net.messenger.connector.model.ConnectorAccountContext;
 import ru.net.messenger.connector.model.ExternalChatDto;
 import ru.net.messenger.domain.enums.AccountStatus;
+import ru.net.messenger.domain.enums.PresenceStatus;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -105,6 +107,25 @@ public class TelegramSessionManager {
         return activeClients.get(accountId);
     }
 
+    public void setOnline(Long accountId, boolean online) {
+        SimpleTelegramClient client = activeClients.get(accountId);
+        if (client == null) {
+            return;
+        }
+        client.send(new TdApi.SetOption("online", new TdApi.OptionValueBoolean(online)))
+                .whenComplete((res, err) -> {
+                    if (err != null) {
+                        log.debug("Failed to set Telegram online={} for account {}: {}", online, accountId, err.getMessage());
+                    } else {
+                        eventSink.publish(new ConnectorEvent.SelfPresenceChangedEvent(
+                                accountId,
+                                online ? PresenceStatus.ONLINE : PresenceStatus.OFFLINE,
+                                false
+                        ));
+                    }
+                });
+    }
+
     public void submitCode(Long accountId, String code) {
         if (code == null || code.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Telegram code must not be blank");
@@ -178,6 +199,7 @@ public class TelegramSessionManager {
                 readyFuture.complete(null);
                 Thread.startVirtualThread(() -> {
                     updateAccountStatus(accountId, AccountStatus.ACTIVE);
+                    setOnline(accountId, false);
                     if (initialLogin && !rateLimitGuard.isBlocked(accountId)) {
                         SimpleTelegramClient active = activeClients.get(accountId);
                         if (active != null) {
@@ -208,6 +230,26 @@ public class TelegramSessionManager {
             mapper.invalidateChatMeta(update.chatId);
             Thread.startVirtualThread(() -> handleChatTitleUpdate(accountId, update.chatId, update.title));
         });
+        builder.addUpdateHandler(TdApi.UpdateMessageContent.class, update ->
+                Thread.startVirtualThread(() -> handleMessageContentUpdate(accountId, update)));
+        builder.addUpdateHandler(TdApi.UpdateDeleteMessages.class, update ->
+                Thread.startVirtualThread(() -> handleDeleteMessagesUpdate(accountId, update)));
+        builder.addUpdateHandler(TdApi.UpdateChatReadOutbox.class, update ->
+                Thread.startVirtualThread(() -> eventSink.publish(new ConnectorEvent.ChatReadStateUpdatedEvent(
+                        accountId,
+                        String.valueOf(update.chatId),
+                        String.valueOf(update.lastReadOutboxMessageId),
+                        null,
+                        null
+                ))));
+        builder.addUpdateHandler(TdApi.UpdateChatReadInbox.class, update ->
+                Thread.startVirtualThread(() -> eventSink.publish(new ConnectorEvent.ChatReadStateUpdatedEvent(
+                        accountId,
+                        String.valueOf(update.chatId),
+                        null,
+                        String.valueOf(update.lastReadInboxMessageId),
+                        update.unreadCount
+                ))));
 
         try {
             return builder.build(AuthenticationSupplier.user(phone));
@@ -273,6 +315,60 @@ public class TelegramSessionManager {
                 accountId,
                 new ExternalChatDto(String.valueOf(chatId), null, title, null)
         ));
+    }
+
+    private void handleMessageContentUpdate(Long accountId, TdApi.UpdateMessageContent update) {
+        if (update == null || update.newContent == null) {
+            return;
+        }
+        String newBody = extractTextOrCaption(update.newContent);
+        if (newBody == null) {
+            return;
+        }
+        eventSink.publish(new ConnectorEvent.MessageEditedEvent(
+                accountId,
+                String.valueOf(update.chatId),
+                String.valueOf(update.messageId),
+                newBody,
+                java.time.Instant.now()
+        ));
+    }
+
+    private void handleDeleteMessagesUpdate(Long accountId, TdApi.UpdateDeleteMessages update) {
+        if (update == null || !update.isPermanent || update.fromCache || update.messageIds == null || update.messageIds.length == 0) {
+            return;
+        }
+        List<String> ids = new java.util.ArrayList<>(update.messageIds.length);
+        for (long id : update.messageIds) {
+            ids.add(String.valueOf(id));
+        }
+        eventSink.publish(new ConnectorEvent.MessageDeletedEvent(
+                accountId,
+                String.valueOf(update.chatId),
+                ids
+        ));
+    }
+
+    private static String extractTextOrCaption(TdApi.MessageContent content) {
+        if (content instanceof TdApi.MessageText text && text.text != null) {
+            return text.text.text;
+        }
+        if (content instanceof TdApi.MessageDocument doc && doc.caption != null) {
+            return doc.caption.text;
+        }
+        if (content instanceof TdApi.MessagePhoto photo && photo.caption != null) {
+            return photo.caption.text;
+        }
+        if (content instanceof TdApi.MessageVideo video && video.caption != null) {
+            return video.caption.text;
+        }
+        if (content instanceof TdApi.MessageAudio audio && audio.caption != null) {
+            return audio.caption.text;
+        }
+        if (content instanceof TdApi.MessageVoiceNote voice && voice.caption != null) {
+            return voice.caption.text;
+        }
+        return null;
     }
 
     private void updateAccountStatus(Long accountId, AccountStatus status) {

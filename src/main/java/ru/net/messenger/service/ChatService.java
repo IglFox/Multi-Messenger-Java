@@ -24,17 +24,23 @@ import ru.net.messenger.domain.enums.ProviderType;
 import ru.net.messenger.dto.ChatDto;
 import ru.net.messenger.repo.ChatRepository;
 import ru.net.messenger.repo.ConnectedAccountRepository;
+import ru.net.messenger.repo.MessageRepository;
 
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 @Service
 public class ChatService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatService.class);
+    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[^>]+>");
+    private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
+    private static final int PREVIEW_MAX_LENGTH = 90;
     private static final int INITIAL_SYNC_CHATS = 15;
     private static final int INITIAL_SYNC_LIMIT = 15;
     private static final int BACKFILL_PAGE_SIZE = 50;
@@ -43,8 +49,10 @@ public class ChatService {
 
     private final ChatRepository chatRepository;
     private final ConnectedAccountRepository accountRepository;
+    private final MessageRepository messageRepository;
     private final IngestionService ingestionService;
     private final ConnectorRegistry connectorRegistry;
+    private final RealtimeEventService realtimeEventService;
     private final TransactionTemplate transactionTemplate;
     private final boolean backgroundBackfillEnabled;
     private final Set<Long> activeBackfills = ConcurrentHashMap.newKeySet();
@@ -56,40 +64,80 @@ public class ChatService {
             ConnectorRegistry connectorRegistry,
             TransactionTemplate transactionTemplate
     ) {
-        this(chatRepository, accountRepository, ingestionService, connectorRegistry, transactionTemplate, false);
+        this(chatRepository, accountRepository, null, ingestionService, connectorRegistry, null, transactionTemplate, false);
     }
 
     @Autowired
     public ChatService(
             ChatRepository chatRepository,
             ConnectedAccountRepository accountRepository,
+            MessageRepository messageRepository,
             IngestionService ingestionService,
             ConnectorRegistry connectorRegistry,
+            RealtimeEventService realtimeEventService,
             TransactionTemplate transactionTemplate,
             @Value("${app.sync.background-backfill.enabled:false}") boolean backgroundBackfillEnabled
     ) {
         this.chatRepository = chatRepository;
         this.accountRepository = accountRepository;
+        this.messageRepository = messageRepository;
         this.ingestionService = ingestionService;
         this.connectorRegistry = connectorRegistry;
+        this.realtimeEventService = realtimeEventService;
         this.transactionTemplate = transactionTemplate;
         this.backgroundBackfillEnabled = backgroundBackfillEnabled;
     }
 
     @Transactional(readOnly = true)
     public List<ChatDto> listChats(Long userId, ProviderType provider, Long accountId) {
-        return chatRepository.findAllByUserIdWithAccount(userId)
+        List<Chat> chats = chatRepository.findAllByUserIdWithAccount(userId)
                 .stream()
                 .filter(chat -> provider == null || chat.getConnectedAccount().getProvider() == provider)
                 .filter(chat -> accountId == null || chat.getConnectedAccount().getId().equals(accountId))
-                .map(ChatDto::from)
                 .toList();
+
+        Map<Long, String> previews = new HashMap<>();
+        if (messageRepository != null && !chats.isEmpty()) {
+            List<Long> chatIds = chats.stream().map(Chat::getId).toList();
+            for (MessageRepository.LatestMessageProjection row : messageRepository.findLatestPreviewsByChatIds(chatIds)) {
+                String formatted = formatPreview(row.getBody(), row.getSubject(), row.getDirection(), row.getHasAttachment());
+                if (formatted != null) {
+                    previews.put(row.getChatId(), formatted);
+                }
+            }
+        }
+
+        return chats.stream()
+                .map(chat -> ChatDto.from(chat, previews.get(chat.getId()), connectorRegistry))
+                .toList();
+    }
+
+    private static String formatPreview(String body, String subject, String direction, boolean hasAttachment) {
+        String text = body;
+        if (text != null && !text.isBlank()) {
+            text = HTML_TAG_PATTERN.matcher(text).replaceAll(" ");
+            text = WHITESPACE_PATTERN.matcher(text).replaceAll(" ").trim();
+        }
+        if ((text == null || text.isBlank()) && subject != null && !subject.isBlank()) {
+            text = WHITESPACE_PATTERN.matcher(subject).replaceAll(" ").trim();
+        }
+        if (text == null || text.isBlank()) {
+            text = hasAttachment ? "Вложение" : null;
+        }
+        if (text == null) return null;
+        if ("OUTGOING".equalsIgnoreCase(direction)) {
+            text = "Вы: " + text;
+        }
+        if (text.length() > PREVIEW_MAX_LENGTH) {
+            return text.substring(0, PREVIEW_MAX_LENGTH - 1) + "…";
+        }
+        return text;
     }
 
     @Transactional(readOnly = true)
     public ChatDto getChat(Long userId, Long chatId) {
         Chat chat = getOwnedChat(userId, chatId);
-        return ChatDto.from(chat);
+        return ChatDto.from(chat, null, connectorRegistry);
     }
 
     /**
@@ -266,11 +314,56 @@ public class ChatService {
                 && (chat.getLastMessageAt() == null || ext.lastMessageAt().isAfter(chat.getLastMessageAt()))) {
             chat.setLastMessageAt(ext.lastMessageAt());
         }
+        if (ext.lastReadOutboxExternalId() != null && !ext.lastReadOutboxExternalId().isBlank()) {
+            chat.setLastReadOutboxExternalId(ext.lastReadOutboxExternalId());
+        }
+        if (ext.lastReadInboxExternalId() != null && !ext.lastReadInboxExternalId().isBlank()) {
+            chat.setLastReadInboxExternalId(ext.lastReadInboxExternalId());
+        }
+        if (ext.unreadCount() != null) {
+            chat.setUnreadCount(ext.unreadCount());
+        }
         return chatRepository.save(chat);
+    }
+
+    public void markChatAsRead(Long userId, Long chatId, String lastReadExternalMessageId) {
+        ReadTarget target = transactionTemplate.execute(status -> {
+            Chat chat = getOwnedChat(userId, chatId);
+            ConnectedAccount account = chat.getConnectedAccount();
+            account.getUser().getId();
+            return new ReadTarget(
+                    JpaActiveAccountProvider.toContext(account),
+                    account.getProvider(),
+                    chat.getExternalChatId()
+            );
+        });
+
+        connectorRegistry.findReadStateUpdater(target.provider())
+                .ifPresent(updater -> updater.markAsRead(target.accountContext(), target.externalChatId(), lastReadExternalMessageId));
+
+        transactionTemplate.executeWithoutResult(status -> {
+            Chat chat = getOwnedChat(userId, chatId);
+            chat.setUnreadCount(0);
+            if (lastReadExternalMessageId != null && !lastReadExternalMessageId.isBlank()) {
+                chat.setLastReadInboxExternalId(lastReadExternalMessageId);
+            }
+            chatRepository.save(chat);
+        });
+
+        if (realtimeEventService != null) {
+            realtimeEventService.notifyChatReadState(userId, chatId, null, lastReadExternalMessageId, 0);
+        }
     }
 
     public Chat getOwnedChat(Long userId, Long chatId) {
         return chatRepository.findByIdAndConnectedAccountUserId(chatId, userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Chat not found"));
+    }
+
+    private record ReadTarget(
+            ConnectorAccountContext accountContext,
+            ProviderType provider,
+            String externalChatId
+    ) {
     }
 }

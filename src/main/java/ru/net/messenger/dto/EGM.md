@@ -9,7 +9,7 @@ Defines immutable Java record DTOs for REST API requests, responses, and domain-
 - `[LoginRequest.java:LoginRequest]` - Login request (`login`, `password`)
 - `[UserDto.java:UserDto]` - Public user projection (`from(User)`)
 - `[AccountDto.java:AccountDto]` - Connected account projection (`from(ConnectedAccount)`)
-- `[ChatDto.java:ChatDto]` - Chat projection (`from(Chat)`)
+- `[ChatDto.java:ChatDto]` - Chat projection (`from(Chat)`, `from(Chat, String)` including optional `lastMessagePreview`)
 - `[MessageDto.java:MessageDto]` - Message projection (`from(Message)`, `from(Message, List<AttachmentDto>)`)
 - `[AttachmentDto.java:AttachmentDto]` - Attachment projection (`from(Attachment)`)
 - `[SendMessageRequest.java:SendMessageRequest]` - Send message request (`body`, `subject`, `replyToMessageId`)

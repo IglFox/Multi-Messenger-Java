@@ -3,7 +3,9 @@ package ru.net.messenger.web;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -11,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import ru.net.messenger.dto.EditMessageRequest;
 import ru.net.messenger.dto.ForwardMessageRequest;
 import ru.net.messenger.dto.MessageDto;
 import ru.net.messenger.dto.SendMessageRequest;
@@ -57,6 +60,24 @@ public class MessageController {
             @Valid @RequestBody ForwardMessageRequest request
     ) {
         return messageService.forwardMessage(userId, id, request.targetChatId());
+    }
+
+    @PatchMapping("/messages/{id}")
+    public MessageDto edit(
+            @AuthenticationPrincipal Long userId,
+            @PathVariable Long id,
+            @Valid @RequestBody EditMessageRequest request
+    ) {
+        return messageService.editMessage(userId, id, request.body());
+    }
+
+    @DeleteMapping("/messages/{id}")
+    public MessageDto delete(
+            @AuthenticationPrincipal Long userId,
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "false") boolean forEveryone
+    ) {
+        return messageService.deleteMessage(userId, id, forEveryone);
     }
 
     @GetMapping("/messages/search")

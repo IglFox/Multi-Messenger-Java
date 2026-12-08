@@ -1,5 +1,6 @@
 package ru.net.messenger.dto;
 
+import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.domain.Chat;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.PresenceStatus;
@@ -18,16 +19,33 @@ public record ChatDto(
         PresenceStatus presenceStatus,
         Instant lastSeenAt,
         boolean historyFullySynced,
-        Instant lastSyncedAt
+        Instant lastSyncedAt,
+        String lastMessagePreview,
+        String lastReadOutboxExternalId,
+        String lastReadInboxExternalId,
+        int unreadCount,
+        boolean supportsEdit,
+        boolean supportsDelete,
+        boolean supportsRevokeForEveryone,
+        boolean supportsOutgoingReadReceipts
 ) {
     public static ChatDto from(Chat chat) {
+        return from(chat, null, null);
+    }
+
+    public static ChatDto from(Chat chat, String lastMessagePreview) {
+        return from(chat, lastMessagePreview, null);
+    }
+
+    public static ChatDto from(Chat chat, String lastMessagePreview, ConnectorRegistry registry) {
         String avatarUrl = (chat.getAvatarPath() != null && !chat.getAvatarPath().isBlank())
                 ? "/api/chats/" + chat.getId() + "/avatar"
                 : null;
+        ProviderType provider = chat.getConnectedAccount().getProvider();
         return new ChatDto(
                 chat.getId(),
                 chat.getConnectedAccount().getId(),
-                chat.getConnectedAccount().getProvider(),
+                provider,
                 chat.getType(),
                 chat.getTitle(),
                 chat.getLastMessageAt(),
@@ -35,7 +53,15 @@ public record ChatDto(
                 chat.getPresenceStatus(),
                 chat.getLastSeenAt(),
                 chat.isHistoryFullySynced(),
-                chat.getLastSyncedAt()
+                chat.getLastSyncedAt(),
+                lastMessagePreview,
+                chat.getLastReadOutboxExternalId(),
+                chat.getLastReadInboxExternalId(),
+                chat.getUnreadCount(),
+                registry != null && registry.supportsEdit(provider),
+                registry != null && registry.supportsDelete(provider),
+                registry != null && registry.supportsRevokeForEveryone(provider),
+                registry != null && registry.supportsOutgoingReadReceipts(provider)
         );
     }
 }

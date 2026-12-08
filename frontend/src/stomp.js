@@ -1,6 +1,6 @@
 import { Client } from '@stomp/stompjs';
 
-export function createStompClient(token, { onMessage, onAccountStatus, onPresence, onConnectChange, onAuthError }) {
+export function createStompClient(token, { onMessage, onChatUpdate, onAccountStatus, onPresence, onConnectChange, onAuthError }) {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const brokerURL = `${protocol}//${window.location.host}/ws`;
 
@@ -31,6 +31,13 @@ export function createStompClient(token, { onMessage, onAccountStatus, onPresenc
           onPresence?.(JSON.parse(frame.body));
         } catch (e) {
           console.error('STOMP presence parse error', e);
+        }
+      });
+      client.subscribe('/user/queue/chats', (frame) => {
+        try {
+          onChatUpdate?.(JSON.parse(frame.body));
+        } catch (e) {
+          console.error('STOMP chat update parse error', e);
         }
       });
     },

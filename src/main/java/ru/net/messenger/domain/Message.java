@@ -56,6 +56,12 @@ public class Message {
     @Column(name = "sent_at", nullable = false)
     private Instant sentAt = Instant.now();
 
+    @Column(name = "edited_at")
+    private Instant editedAt;
+
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
     protected Message() {
     }
 
@@ -121,8 +127,16 @@ public class Message {
         return subject;
     }
 
+    public void setSubject(String subject) {
+        this.subject = subject;
+    }
+
     public String getBody() {
         return body;
+    }
+
+    public void setBody(String body) {
+        this.body = body;
     }
 
     public MessageDirection getDirection() {
@@ -131,5 +145,21 @@ public class Message {
 
     public Instant getSentAt() {
         return sentAt;
+    }
+
+    public Instant getEditedAt() {
+        return editedAt;
+    }
+
+    public void setEditedAt(Instant editedAt) {
+        this.editedAt = editedAt;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void setDeletedAt(Instant deletedAt) {
+        this.deletedAt = deletedAt;
     }
 }

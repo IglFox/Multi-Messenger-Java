@@ -4,7 +4,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.net.messenger.connector.ConnectorRegistry;
@@ -12,6 +11,7 @@ import ru.net.messenger.connector.event.ConnectorEvent;
 import ru.net.messenger.connector.model.ExternalChatDto;
 import ru.net.messenger.connector.model.ExternalMessageDto;
 import ru.net.messenger.connector.model.IngestionSource;
+import ru.net.messenger.domain.Attachment;
 import ru.net.messenger.domain.Chat;
 import ru.net.messenger.domain.ChatMember;
 import ru.net.messenger.domain.ConnectedAccount;
@@ -19,9 +19,12 @@ import ru.net.messenger.domain.Message;
 import ru.net.messenger.domain.enums.AccountStatus;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.MessageDirection;
+import ru.net.messenger.domain.enums.PresenceMode;
+import ru.net.messenger.domain.enums.PresenceStatus;
 import ru.net.messenger.domain.enums.ProviderType;
 import ru.net.messenger.dto.AttachmentDto;
 import ru.net.messenger.dto.MessageDto;
+import ru.net.messenger.repo.AttachmentRepository;
 import ru.net.messenger.repo.ChatMemberRepository;
 import ru.net.messenger.repo.ChatRepository;
 import ru.net.messenger.repo.ConnectedAccountRepository;
@@ -43,6 +46,7 @@ public class IngestionService {
     private static final Logger log = LoggerFactory.getLogger(IngestionService.class);
 
     private final MessageRepository messageRepository;
+    private final AttachmentRepository attachmentRepository;
     private final ChatRepository chatRepository;
     private final ChatMemberRepository chatMemberRepository;
     private final ConnectedAccountRepository accountRepository;
@@ -53,6 +57,7 @@ public class IngestionService {
 
     public IngestionService(
             MessageRepository messageRepository,
+            AttachmentRepository attachmentRepository,
             ChatRepository chatRepository,
             ChatMemberRepository chatMemberRepository,
             ConnectedAccountRepository accountRepository,
@@ -62,6 +67,7 @@ public class IngestionService {
             TransactionTemplate transactionTemplate
     ) {
         this.messageRepository = messageRepository;
+        this.attachmentRepository = attachmentRepository;
         this.chatRepository = chatRepository;
         this.chatMemberRepository = chatMemberRepository;
         this.accountRepository = accountRepository;
@@ -75,10 +81,14 @@ public class IngestionService {
     public void onConnectorEvent(ConnectorEvent event) {
         switch (event) {
             case ConnectorEvent.MessageUpsertedEvent msg -> ingestMessage(msg);
+            case ConnectorEvent.MessageEditedEvent edited -> onMessageEdited(edited);
+            case ConnectorEvent.MessageDeletedEvent deleted -> onMessageDeleted(deleted);
+            case ConnectorEvent.ChatReadStateUpdatedEvent readState -> onChatReadStateUpdated(readState);
             case ConnectorEvent.ChatUpsertedEvent chat -> ingestChat(chat);
             case ConnectorEvent.PresenceUpdatedEvent presence -> onPresenceUpdated(presence);
             case ConnectorEvent.AccountStatusChangedEvent status -> onAccountStatusChanged(status);
             case ConnectorEvent.AccountRateLimitedEvent rateLimit -> onAccountRateLimited(rateLimit);
+            case ConnectorEvent.SelfPresenceChangedEvent selfPresence -> onSelfPresenceChanged(selfPresence);
         }
     }
 
@@ -204,7 +214,12 @@ public class IngestionService {
                     if (chat.getLastMessageAt() == null || timestamp.isAfter(chat.getLastMessageAt())) {
                         chat.setLastMessageAt(timestamp);
                     }
-                    return new PersistedMessage(MessageDto.from(saved), true);
+                    Integer updatedUnreadCount = null;
+                    if (event.source() == IngestionSource.REALTIME && ext.direction() == MessageDirection.INCOMING) {
+                        chat.setUnreadCount(chat.getUnreadCount() + 1);
+                        updatedUnreadCount = chat.getUnreadCount();
+                    }
+                    return new PersistedMessage(MessageDto.from(saved), true, updatedUnreadCount);
                 });
             } catch (DataIntegrityViolationException ignored) {
                 return;
@@ -248,6 +263,15 @@ public class IngestionService {
 
             if (event.source() == IngestionSource.REALTIME) {
                 realtimeEventService.notifyNewMessage(chatInfo.userId(), finalDto);
+                if (persisted.unreadCount() != null) {
+                    realtimeEventService.notifyChatReadState(
+                            chatInfo.userId(),
+                            chatInfo.chatId(),
+                            null,
+                            null,
+                            persisted.unreadCount()
+                    );
+                }
             }
         } catch (Exception e) {
             log.warn("Failed to process incoming message event for chat {}: {}", event.externalChatId(), e.getMessage());
@@ -407,6 +431,35 @@ public class IngestionService {
         }
     }
 
+    public void onSelfPresenceChanged(ConnectorEvent.SelfPresenceChangedEvent event) {
+        if (event == null || event.accountId() == null || event.status() == null) {
+            return;
+        }
+        SelfPresenceNotifyInfo info = transactionTemplate.execute(tx ->
+                accountRepository.findById(event.accountId())
+                        .map(acc -> {
+                            acc.setSelfPresence(event.status());
+                            accountRepository.save(acc);
+                            return new SelfPresenceNotifyInfo(
+                                    acc.getUser().getId(),
+                                    acc.getProvider(),
+                                    acc.getPresenceMode(),
+                                    acc.getSelfPresence()
+                            );
+                        })
+                        .orElse(null)
+        );
+        if (info != null) {
+            realtimeEventService.notifyAccountSelfPresence(
+                    info.userId(),
+                    event.accountId(),
+                    info.provider(),
+                    info.presenceMode(),
+                    info.selfPresence()
+            );
+        }
+    }
+
     public void onPresenceUpdated(ConnectorEvent.PresenceUpdatedEvent event) {
         if (event == null || event.externalChatId() == null) {
             return;
@@ -552,12 +605,190 @@ public class IngestionService {
                 .orElse(false);
     }
 
+    private void onMessageEdited(ConnectorEvent.MessageEditedEvent event) {
+        if (event == null || event.externalChatId() == null || event.externalMessageId() == null) {
+            return;
+        }
+        EditedNotifyInfo info = transactionTemplate.execute(status -> {
+            Chat chat = chatRepository
+                    .findByConnectedAccountIdAndExternalChatId(event.accountId(), event.externalChatId())
+                    .orElse(null);
+            if (chat == null) {
+                return null;
+            }
+            Message message = messageRepository
+                    .findByChatIdAndExternalMessageId(chat.getId(), event.externalMessageId())
+                    .orElse(null);
+            if (message == null || message.getDeletedAt() != null) {
+                return null;
+            }
+            message.setBody(event.newBody());
+            message.setEditedAt(event.editedAt() != null ? event.editedAt() : Instant.now());
+            Message saved = messageRepository.save(message);
+            List<AttachmentDto> attachments = attachmentRepository.findAllByMessageIdIn(List.of(saved.getId()))
+                    .stream()
+                    .map(AttachmentDto::from)
+                    .toList();
+            return new EditedNotifyInfo(chat.getConnectedAccount().getUser().getId(), MessageDto.from(saved, attachments));
+        });
+        if (info != null) {
+            realtimeEventService.notifyNewMessage(info.userId(), info.dto());
+        }
+    }
+
+    private void onMessageDeleted(ConnectorEvent.MessageDeletedEvent event) {
+        if (event == null || event.externalChatId() == null || event.externalMessageIds().isEmpty()) {
+            return;
+        }
+        DeletedNotifyInfo info = transactionTemplate.execute(status -> {
+            Chat chat = chatRepository
+                    .findByConnectedAccountIdAndExternalChatId(event.accountId(), event.externalChatId())
+                    .orElse(null);
+            if (chat == null) {
+                return null;
+            }
+            List<Message> messages = messageRepository
+                    .findAllByChatIdAndExternalMessageIdIn(chat.getId(), event.externalMessageIds())
+                    .stream()
+                    .filter(m -> m.getDeletedAt() == null)
+                    .toList();
+            if (messages.isEmpty()) {
+                return null;
+            }
+            List<Long> msgIds = messages.stream().map(Message::getId).toList();
+            List<String> storagePaths = attachmentRepository.findAllByMessageIdIn(msgIds)
+                    .stream()
+                    .map(Attachment::getStoragePath)
+                    .toList();
+            if (!storagePaths.isEmpty()) {
+                attachmentRepository.deleteAllByMessageIdIn(msgIds);
+            }
+            Instant now = Instant.now();
+            List<MessageDto> dtos = new ArrayList<>(messages.size());
+            for (Message msg : messages) {
+                msg.setBody(null);
+                msg.setSubject(null);
+                msg.setDeletedAt(now);
+                Message saved = messageRepository.save(msg);
+                dtos.add(MessageDto.from(saved));
+            }
+            return new DeletedNotifyInfo(chat.getConnectedAccount().getUser().getId(), dtos, storagePaths);
+        });
+        if (info != null) {
+            if (!info.storagePaths().isEmpty()) {
+                fileService.deleteFilesQuietly(info.storagePaths());
+            }
+            for (MessageDto dto : info.dtos()) {
+                realtimeEventService.notifyNewMessage(info.userId(), dto);
+            }
+        }
+    }
+
+    private void onChatReadStateUpdated(ConnectorEvent.ChatReadStateUpdatedEvent event) {
+        if (event == null || event.externalChatId() == null) {
+            return;
+        }
+        ReadStateNotifyInfo info = transactionTemplate.execute(status -> {
+            Chat chat = chatRepository
+                    .findByConnectedAccountIdAndExternalChatId(event.accountId(), event.externalChatId())
+                    .orElse(null);
+            if (chat == null) {
+                return null;
+            }
+            boolean dirty = false;
+            String outboxToSend = null;
+            String inboxToSend = null;
+            Integer unreadToSend = null;
+
+            if (event.lastReadOutboxExternalId() != null
+                    && !event.lastReadOutboxExternalId().isBlank()
+                    && shouldAdvanceWatermark(chat.getLastReadOutboxExternalId(), event.lastReadOutboxExternalId())) {
+                chat.setLastReadOutboxExternalId(event.lastReadOutboxExternalId());
+                outboxToSend = event.lastReadOutboxExternalId();
+                dirty = true;
+            }
+            if (event.lastReadInboxExternalId() != null
+                    && !event.lastReadInboxExternalId().isBlank()
+                    && shouldAdvanceWatermark(chat.getLastReadInboxExternalId(), event.lastReadInboxExternalId())) {
+                chat.setLastReadInboxExternalId(event.lastReadInboxExternalId());
+                inboxToSend = event.lastReadInboxExternalId();
+                dirty = true;
+            }
+            if (event.unreadCount() != null) {
+                int normalized = Math.max(0, event.unreadCount());
+                if (chat.getUnreadCount() != normalized) {
+                    chat.setUnreadCount(normalized);
+                    dirty = true;
+                }
+                unreadToSend = normalized;
+            }
+            if (!dirty && unreadToSend == null) {
+                return null;
+            }
+            if (dirty) {
+                chatRepository.save(chat);
+            }
+            return new ReadStateNotifyInfo(
+                    chat.getConnectedAccount().getUser().getId(),
+                    chat.getId(),
+                    outboxToSend,
+                    inboxToSend,
+                    unreadToSend
+            );
+        });
+        if (info != null) {
+            realtimeEventService.notifyChatReadState(
+                    info.userId(),
+                    info.chatId(),
+                    info.lastReadOutboxExternalId(),
+                    info.lastReadInboxExternalId(),
+                    info.unreadCount()
+            );
+        }
+    }
+
+    private static boolean shouldAdvanceWatermark(String current, String incoming) {
+        if (current == null || current.isBlank()) {
+            return true;
+        }
+        try {
+            long currNum = Long.parseLong(current.trim());
+            long incNum = Long.parseLong(incoming.trim());
+            return incNum >= currNum;
+        } catch (NumberFormatException ignored) {
+            return !current.equals(incoming);
+        }
+    }
+
     private record ChatInfo(Long chatId, Long userId, ProviderType provider) {
     }
 
-    private record PersistedMessage(MessageDto dto, boolean created) {
+    private record PersistedMessage(MessageDto dto, boolean created, Integer unreadCount) {
+    }
+
+    private record EditedNotifyInfo(Long userId, MessageDto dto) {
+    }
+
+    private record DeletedNotifyInfo(Long userId, List<MessageDto> dtos, List<String> storagePaths) {
+    }
+
+    private record ReadStateNotifyInfo(
+            Long userId,
+            Long chatId,
+            String lastReadOutboxExternalId,
+            String lastReadInboxExternalId,
+            Integer unreadCount
+    ) {
     }
 
     private record AccountNotifyInfo(Long userId, ProviderType provider, AccountStatus status) {
+    }
+
+    private record SelfPresenceNotifyInfo(
+            Long userId,
+            ProviderType provider,
+            PresenceMode presenceMode,
+            PresenceStatus selfPresence
+    ) {
     }
 }

@@ -11,6 +11,8 @@ public interface AttachmentRepository extends JpaRepository<Attachment, Long> {
 
     List<Attachment> findAllByMessageIdIn(List<Long> messageIds);
 
+    void deleteAllByMessageIdIn(List<Long> messageIds);
+
     @Query("""
             SELECT a.storagePath FROM Attachment a
             WHERE a.message.chat.connectedAccount.id = :accountId

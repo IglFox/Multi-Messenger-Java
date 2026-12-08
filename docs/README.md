@@ -23,6 +23,9 @@
 - [ADR-011](./decisions/ADR-011-docker-single-origin-and-lazy-telegram-avatars.md) — multi-stage Docker (Single-Origin SPA, `linux_amd64_gnu_ssl3`, `.env` + named volumes) и ленивая фоновая синхронизация аватарок Telegram с circuit-breaker.
 - [ADR-012](./decisions/ADR-012-tdlib-rate-limit-guard-and-lazy-history.md) — персистентный `TelegramRateLimitGuard` (миграция `V6`), изоляция `connector/` (Capability Pattern), `IngestionService`, `HistorySyncService` и ленивая история.
 - [ADR-013](./decisions/ADR-013-clean-connector-base-and-capabilities.md) — чистая база слоя коннекторов (`ConnectorCapabilities`, `prepareSessionPath`, `isPlaceholderTitle` и устранение утечек провайдеров из `service/` и `repo/`).
+- [ADR-014](./decisions/ADR-014-browser-driven-self-presence.md) — управление собственным онлайн-статусом по активности вкладки (`SelfPresenceService`, `SelfPresenceUpdater`, миграция `V7`) и сосуществование с родными клиентами.
+- [ADR-015](./decisions/ADR-015-frontend-scroll-media-preview-and-composer-focus.md) — оптимизация скролла ленты, клиентский LRU-кэш медиа (`mediaCache.js`), предпросмотр картинок, плеер ГС (`VoicePlayer.jsx`) и сохранение фокуса ввода.
+- [ADR-016](./decisions/ADR-016-message-lifecycle-and-read-state.md) — жизненный цикл сообщений (редактирование, soft-delete с очисткой `./uploads`), watermarks прочтения и capability-флаги (`V8`).
 
 ## Диаграммы
 

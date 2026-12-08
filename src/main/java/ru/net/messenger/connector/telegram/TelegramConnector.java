@@ -13,7 +13,11 @@ import ru.net.messenger.connector.AbstractMessengerConnector;
 import ru.net.messenger.connector.ConnectorCapabilities;
 import ru.net.messenger.connector.capability.AvatarSupport;
 import ru.net.messenger.connector.capability.HistoryLoader;
+import ru.net.messenger.connector.capability.MessageDeleter;
+import ru.net.messenger.connector.capability.MessageEditor;
 import ru.net.messenger.connector.capability.MessageSender;
+import ru.net.messenger.connector.capability.ReadStateUpdater;
+import ru.net.messenger.connector.capability.SelfPresenceUpdater;
 import ru.net.messenger.connector.event.ConnectorEvent;
 import ru.net.messenger.connector.event.ConnectorEventSink;
 import ru.net.messenger.connector.model.ConnectorAccountContext;
@@ -27,6 +31,7 @@ import ru.net.messenger.connector.telegram.TelegramMapper.ExtractedTdContent;
 import ru.net.messenger.connector.telegram.TelegramMapper.PresenceInfo;
 import ru.net.messenger.domain.enums.AccountStatus;
 import ru.net.messenger.domain.enums.ChatType;
+import ru.net.messenger.domain.enums.PresenceStatus;
 import ru.net.messenger.domain.enums.ProviderType;
 import ru.net.messenger.service.CryptoService;
 import ru.net.messenger.service.FileService;
@@ -48,7 +53,9 @@ import java.util.concurrent.TimeUnit;
  * поверх {@link TelegramSessionManager} и {@link TelegramMapper}.
  */
 @Component
-public class TelegramConnector extends AbstractMessengerConnector implements MessageSender, HistoryLoader, AvatarSupport {
+public class TelegramConnector extends AbstractMessengerConnector
+        implements MessageSender, MessageEditor, MessageDeleter, ReadStateUpdater,
+        HistoryLoader, AvatarSupport, SelfPresenceUpdater {
 
     private static final Logger log = LoggerFactory.getLogger(TelegramConnector.class);
 
@@ -106,6 +113,15 @@ public class TelegramConnector extends AbstractMessengerConnector implements Mes
     @Override
     public boolean isPlaceholderTitle(String title) {
         return title != null && title.startsWith("Telegram #");
+    }
+
+    @Override
+    public void updateSelfPresence(ConnectorAccountContext account, PresenceStatus status) {
+        if (account == null || account.accountId() == null) {
+            return;
+        }
+        boolean online = status == PresenceStatus.ONLINE;
+        sessionManager.setOnline(account.accountId(), online);
     }
 
     @Override
@@ -196,7 +212,10 @@ public class TelegramConnector extends AbstractMessengerConnector implements Mes
                         lastAt,
                         avatarPath,
                         presence.status(),
-                        presence.lastSeenAt()
+                        presence.lastSeenAt(),
+                        tdChat.lastReadOutboxMessageId > 0 ? String.valueOf(tdChat.lastReadOutboxMessageId) : null,
+                        tdChat.lastReadInboxMessageId > 0 ? String.valueOf(tdChat.lastReadInboxMessageId) : null,
+                        tdChat.unreadCount
                 ));
             }
             startBackgroundAvatarSync(account.accountId(), client, pendingAvatars);
@@ -385,6 +404,98 @@ public class TelegramConnector extends AbstractMessengerConnector implements Mes
         } catch (Exception e) {
             throw providerError("Failed to send Telegram message: " + e.getMessage(), e);
         }
+    }
+
+    @Override
+    public void editMessage(
+            ConnectorAccountContext account,
+            String externalChatId,
+            String externalMessageId,
+            String newBody
+    ) {
+        SimpleTelegramClient client = sessionManager.getOrRestoreClient(account, this::handleIncomingMessage);
+        try {
+            long chatId = Long.parseLong(externalChatId);
+            long messageId = Long.parseLong(externalMessageId);
+            TdApi.Message existing = client.send(new TdApi.GetMessage(chatId, messageId))
+                    .exceptionally(ex -> null)
+                    .get(5, TimeUnit.SECONDS);
+            var formatted = new TdApi.FormattedText(newBody, new TdApi.TextEntity[0]);
+            if (existing != null && !(existing.content instanceof TdApi.MessageText)) {
+                var req = new TdApi.EditMessageCaption();
+                req.chatId = chatId;
+                req.messageId = messageId;
+                req.caption = formatted;
+                client.send(req).get(15, TimeUnit.SECONDS);
+            } else {
+                var req = new TdApi.EditMessageText();
+                req.chatId = chatId;
+                req.messageId = messageId;
+                var content = new TdApi.InputMessageText();
+                content.text = formatted;
+                req.inputMessageContent = content;
+                client.send(req).get(15, TimeUnit.SECONDS);
+            }
+        } catch (Exception e) {
+            throw providerError("Failed to edit Telegram message: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void deleteMessage(
+            ConnectorAccountContext account,
+            String externalChatId,
+            String externalMessageId,
+            boolean forEveryone
+    ) {
+        SimpleTelegramClient client = sessionManager.getOrRestoreClient(account, this::handleIncomingMessage);
+        try {
+            long chatId = Long.parseLong(externalChatId);
+            long messageId = Long.parseLong(externalMessageId);
+            var req = new TdApi.DeleteMessages();
+            req.chatId = chatId;
+            req.messageIds = new long[]{messageId};
+            req.revoke = forEveryone;
+            client.send(req).get(15, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw providerError("Failed to delete Telegram message: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public boolean supportsRevokeForEveryone() {
+        return true;
+    }
+
+    @Override
+    public void markAsRead(
+            ConnectorAccountContext account,
+            String externalChatId,
+            String lastReadExternalMessageId
+    ) {
+        if (lastReadExternalMessageId == null || lastReadExternalMessageId.isBlank()) {
+            return;
+        }
+        SimpleTelegramClient client = sessionManager.getOrRestoreClient(account, this::handleIncomingMessage);
+        try {
+            long chatId = Long.parseLong(externalChatId);
+            long messageId = Long.parseLong(lastReadExternalMessageId);
+            var req = new TdApi.ViewMessages();
+            req.chatId = chatId;
+            req.messageIds = new long[]{messageId};
+            req.forceRead = true;
+            client.send(req).get(10, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            if (rateLimitGuard.isRateLimitError(e)) {
+                rateLimitGuard.recordRateLimit(account.accountId(), e);
+            }
+            log.debug("Failed to mark Telegram chat {} as read: {}", externalChatId, e.getMessage());
+        }
+    }
+
+    @Override
+    public boolean supportsOutgoingReadReceipts() {
+        return true;
     }
 
     @Override

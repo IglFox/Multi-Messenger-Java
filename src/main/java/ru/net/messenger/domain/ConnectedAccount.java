@@ -12,6 +12,8 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import ru.net.messenger.domain.enums.AccountStatus;
+import ru.net.messenger.domain.enums.PresenceMode;
+import ru.net.messenger.domain.enums.PresenceStatus;
 import ru.net.messenger.domain.enums.ProviderType;
 
 import java.time.Instant;
@@ -53,6 +55,14 @@ public class ConnectedAccount {
 
     @Column(name = "rate_limit_reason", length = 255)
     private String rateLimitReason;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "presence_mode", nullable = false, length = 16)
+    private PresenceMode presenceMode = PresenceMode.AUTO;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "self_presence", nullable = false, length = 16)
+    private PresenceStatus selfPresence = PresenceStatus.UNKNOWN;
 
     protected ConnectedAccount() {
     }
@@ -121,5 +131,21 @@ public class ConnectedAccount {
 
     public void setRateLimitReason(String rateLimitReason) {
         this.rateLimitReason = rateLimitReason;
+    }
+
+    public PresenceMode getPresenceMode() {
+        return presenceMode;
+    }
+
+    public void setPresenceMode(PresenceMode presenceMode) {
+        this.presenceMode = presenceMode != null ? presenceMode : PresenceMode.AUTO;
+    }
+
+    public PresenceStatus getSelfPresence() {
+        return selfPresence;
+    }
+
+    public void setSelfPresence(PresenceStatus selfPresence) {
+        this.selfPresence = selfPresence != null ? selfPresence : PresenceStatus.UNKNOWN;
     }
 }

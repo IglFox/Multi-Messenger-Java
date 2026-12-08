@@ -65,7 +65,7 @@ public class AccountService {
     public List<AccountDto> listUserAccounts(Long userId) {
         return accountRepository.findAllByUserIdOrderByCreatedAtDesc(userId)
                 .stream()
-                .map(AccountDto::from)
+                .map(acc -> AccountDto.from(acc, connectorRegistry))
                 .toList();
     }
 

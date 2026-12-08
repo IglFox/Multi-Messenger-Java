@@ -1,6 +1,7 @@
 package ru.net.messenger.service;
 
 import org.hibernate.Hibernate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -10,6 +11,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.connector.model.ConnectorAccountContext;
+import ru.net.messenger.domain.Attachment;
 import ru.net.messenger.domain.Chat;
 import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.Message;
@@ -35,14 +37,17 @@ public class MessageService {
     private final ChatRepository chatRepository;
     private final ConnectorRegistry connectorRegistry;
     private final RealtimeEventService realtimeEventService;
+    private final FileService fileService;
     private final TransactionTemplate transactionTemplate;
 
+    @Autowired
     public MessageService(
             MessageRepository messageRepository,
             AttachmentRepository attachmentRepository,
             ChatRepository chatRepository,
             ConnectorRegistry connectorRegistry,
             RealtimeEventService realtimeEventService,
+            FileService fileService,
             TransactionTemplate transactionTemplate
     ) {
         this.messageRepository = messageRepository;
@@ -50,6 +55,7 @@ public class MessageService {
         this.chatRepository = chatRepository;
         this.connectorRegistry = connectorRegistry;
         this.realtimeEventService = realtimeEventService;
+        this.fileService = fileService;
         this.transactionTemplate = transactionTemplate;
     }
 
@@ -221,6 +227,101 @@ public class MessageService {
                 .toList();
     }
 
+    public MessageDto editMessage(Long userId, Long messageId, String newBody) {
+        LifecycleTarget target = transactionTemplate.execute(status -> {
+            Message msg = messageRepository.findOwnedById(messageId, userId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Message not found"));
+            if (msg.getDeletedAt() != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot edit deleted message");
+            }
+            if (msg.getDirection() != MessageDirection.OUTGOING) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only outgoing messages can be edited");
+            }
+            if (msg.getExternalMessageId() == null || msg.getExternalMessageId().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Message has no external ID");
+            }
+            ConnectedAccount account = Hibernate.unproxy(msg.getChat().getConnectedAccount(), ConnectedAccount.class);
+            Hibernate.initialize(account.getUser());
+            return new LifecycleTarget(
+                    JpaActiveAccountProvider.toContext(account),
+                    account.getProvider(),
+                    msg.getChat().getExternalChatId(),
+                    msg.getExternalMessageId()
+            );
+        });
+
+        var editor = connectorRegistry.getRequiredMessageEditor(target.provider());
+        editor.editMessage(target.accountContext(), target.externalChatId(), target.externalMessageId(), newBody);
+
+        Instant now = Instant.now();
+        MessageDto updated = transactionTemplate.execute(status -> {
+            Message msg = messageRepository.findOwnedById(messageId, userId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Message not found"));
+            msg.setBody(newBody);
+            msg.setEditedAt(now);
+            Message saved = messageRepository.save(msg);
+            return toMessageDtoWithAttachments(saved);
+        });
+        realtimeEventService.notifyNewMessage(userId, updated);
+        return updated;
+    }
+
+    public MessageDto deleteMessage(Long userId, Long messageId, boolean forEveryone) {
+        LifecycleTarget target = transactionTemplate.execute(status -> {
+            Message msg = messageRepository.findOwnedById(messageId, userId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Message not found"));
+            if (msg.getDeletedAt() != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Message already deleted");
+            }
+            ConnectedAccount account = Hibernate.unproxy(msg.getChat().getConnectedAccount(), ConnectedAccount.class);
+            Hibernate.initialize(account.getUser());
+            return new LifecycleTarget(
+                    JpaActiveAccountProvider.toContext(account),
+                    account.getProvider(),
+                    msg.getChat().getExternalChatId(),
+                    msg.getExternalMessageId()
+            );
+        });
+
+        if (target.externalMessageId() != null && !target.externalMessageId().isBlank()) {
+            var deleter = connectorRegistry.getRequiredMessageDeleter(target.provider());
+            boolean effectiveForEveryone = forEveryone && deleter.supportsRevokeForEveryone();
+            deleter.deleteMessage(
+                    target.accountContext(),
+                    target.externalChatId(),
+                    target.externalMessageId(),
+                    effectiveForEveryone
+            );
+        }
+
+        Instant now = Instant.now();
+        DeletedResult result = transactionTemplate.execute(status -> {
+            Message msg = messageRepository.findOwnedById(messageId, userId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Message not found"));
+            List<String> storagePaths = attachmentRepository.findAllByMessageIdIn(List.of(messageId))
+                    .stream()
+                    .map(Attachment::getStoragePath)
+                    .toList();
+            if (!storagePaths.isEmpty()) {
+                attachmentRepository.deleteAllByMessageIdIn(List.of(messageId));
+            }
+            msg.setBody(null);
+            msg.setSubject(null);
+            msg.setDeletedAt(now);
+            Message saved = messageRepository.save(msg);
+            return new DeletedResult(MessageDto.from(saved), storagePaths);
+        });
+
+        if (result != null) {
+            if (!result.storagePaths().isEmpty()) {
+                fileService.deleteFilesQuietly(result.storagePaths());
+            }
+            realtimeEventService.notifyNewMessage(userId, result.dto());
+            return result.dto();
+        }
+        return null;
+    }
+
     private MessageDto toMessageDtoWithAttachments(Message message) {
         List<AttachmentDto> attachments = attachmentRepository.findAllByMessageIdIn(List.of(message.getId()))
                 .stream()
@@ -262,5 +363,16 @@ public class MessageService {
     }
 
     private record ForwardSource(ProviderType provider, String senderName, String subject, String body) {
+    }
+
+    private record LifecycleTarget(
+            ConnectorAccountContext accountContext,
+            ProviderType provider,
+            String externalChatId,
+            String externalMessageId
+    ) {
+    }
+
+    private record DeletedResult(MessageDto dto, List<String> storagePaths) {
     }
 }

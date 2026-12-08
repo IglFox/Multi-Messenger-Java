@@ -70,8 +70,8 @@
   --glass-border: rgba(255, 255, 255, 0.74);
   --glass-highlight: rgba(255, 255, 255, 0.92);
   --glass-shadow: 0 18px 42px -18px rgba(15, 23, 42, 0.14), 0 2px 10px -2px rgba(15, 23, 42, 0.05);
-  --bubble-in-bg: rgba(255, 255, 255, 0.62);
-  --bubble-in-border: rgba(255, 255, 255, 0.75);
+  --bubble-in-bg: rgba(255, 255, 255, 0.82);
+  --bubble-in-border: rgba(255, 255, 255, 0.85);
   --bubble-out-bg: rgba(37, 99, 235, 0.84);
   --bubble-out-border: rgba(191, 219, 254, 0.42);
 }
@@ -111,8 +111,8 @@
   --glass-border: rgba(255, 255, 255, 0.22);
   --glass-highlight: rgba(255, 255, 255, 0.24);
   --glass-shadow: 0 20px 48px -18px rgba(0, 0, 0, 0.48), 0 2px 12px -2px rgba(0, 0, 0, 0.24);
-  --bubble-in-bg: rgba(255, 255, 255, 0.10);
-  --bubble-in-border: rgba(255, 255, 255, 0.16);
+  --bubble-in-bg: rgba(30, 36, 46, 0.78);
+  --bubble-in-border: rgba(255, 255, 255, 0.14);
   --bubble-out-bg: rgba(37, 99, 235, 0.72);
   --bubble-out-border: rgba(191, 219, 254, 0.28);
 }
@@ -189,8 +189,10 @@
 .bubble-incoming {
   background: var(--bubble-in-bg);
   border: 1px solid var(--bubble-in-border);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+}
+
+.message-scroll-container {
+  overscroll-behavior-y: contain;
 }
 
 .bubble-outgoing {

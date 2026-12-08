@@ -93,6 +93,17 @@ export const api = {
     }),
   syncAccount: (id) => request(`/api/accounts/${id}/sync`, { method: 'POST' }),
   deleteAccount: (id) => request(`/api/accounts/${id}`, { method: 'DELETE' }),
+  reportActivity: (state, keepalive = false) =>
+    request('/api/accounts/presence', {
+      method: 'POST',
+      body: JSON.stringify({ state }),
+      keepalive,
+    }),
+  updateAccountPresence: (id, presenceMode, status = null) =>
+    request(`/api/accounts/${id}/presence`, {
+      method: 'PUT',
+      body: JSON.stringify({ presenceMode, status }),
+    }),
   listChats: (provider) => request(provider ? `/api/chats?provider=${provider}` : '/api/chats'),
   getMessages: (chatId, limit = 50, before = null) => {
     const params = new URLSearchParams({ limit: String(limit) });
@@ -102,6 +113,14 @@ export const api = {
   loadChatHistory: (chatId, limit = 50) =>
     request(`/api/chats/${chatId}/history/load?limit=${limit}`, { method: 'POST' }),
   sendMessage: (chatId, payload) => request(`/api/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
+  editMessage: (id, body) => request(`/api/messages/${id}`, { method: 'PATCH', body: JSON.stringify({ body }) }),
+  deleteMessage: (id, forEveryone = false) =>
+    request(`/api/messages/${id}?forEveryone=${forEveryone ? 'true' : 'false'}`, { method: 'DELETE' }),
+  markChatAsRead: (chatId, lastReadExternalMessageId = null) =>
+    request(`/api/chats/${chatId}/read`, {
+      method: 'POST',
+      body: JSON.stringify({ lastReadExternalMessageId }),
+    }),
   uploadFile: (messageId, file) => {
     const formData = new FormData();
     formData.append('messageId', String(messageId));

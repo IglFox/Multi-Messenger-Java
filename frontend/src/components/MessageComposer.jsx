@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Loader2, Paperclip, Send, X } from 'lucide-react';
 import { Button } from './ui/button.jsx';
 import { Input } from './ui/input.jsx';
@@ -23,12 +23,37 @@ export default function MessageComposer({
   sendError = '',
 }) {
   const fileInputRef = useRef(null);
+  const textareaRef = useRef(null);
+  const shouldRefocusRef = useRef(false);
+  const prevSendingRef = useRef(isSending);
+
+  useEffect(() => {
+    if (prevSendingRef.current && !isSending && shouldRefocusRef.current) {
+      shouldRefocusRef.current = false;
+      textareaRef.current?.focus();
+    }
+    prevSendingRef.current = isSending;
+  }, [isSending]);
+
+  useEffect(() => {
+    if (replyingTo) {
+      textareaRef.current?.focus();
+    }
+  }, [replyingTo]);
+
+  function handleFormSubmit(e) {
+    shouldRefocusRef.current = true;
+    onSubmit(e);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  }
 
   function handleKeyDown(e) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (value.trim() && !isSending) {
-        onSubmit(e);
+        handleFormSubmit(e);
       }
     }
   }
@@ -47,7 +72,7 @@ export default function MessageComposer({
   }
 
   return (
-    <form onSubmit={onSubmit} className={compact ? 'p-3 pt-2 shrink-0' : 'px-4 pb-3.5 pt-2 shrink-0'}>
+    <form onSubmit={handleFormSubmit} className={compact ? 'p-3 pt-2 shrink-0' : 'px-4 pb-3.5 pt-2 shrink-0'}>
       <div className="rounded-2xl border border-border bg-muted/55 backdrop-blur-md shadow-xs focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/20 transition overflow-hidden">
         {replyingTo && (
           <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3.5 py-1.5 text-xs">
@@ -106,18 +131,21 @@ export default function MessageComposer({
           )}
 
           <Textarea
+            ref={textareaRef}
             rows={1}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
-            disabled={isSending}
+            readOnly={isSending}
+            aria-busy={isSending}
             className="border-0 bg-transparent shadow-none focus-visible:ring-0 px-1 py-1.5 text-sm min-h-[36px] max-h-32 resize-none flex-1"
           />
 
           <button
             type="submit"
             disabled={!value.trim() || isSending}
+            onMouseDown={(e) => e.preventDefault()}
             title="Отправить (Enter)"
             className="h-8 w-8 rounded-full bg-primary hover:bg-primary/90 disabled:opacity-40 text-primary-foreground flex items-center justify-center shrink-0 transition active:scale-95 cursor-pointer shadow-sm shadow-blue-500/30"
           >

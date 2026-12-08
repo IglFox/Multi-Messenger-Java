@@ -7,7 +7,7 @@ Exposes REST API controllers for health checks, authentication, user management,
 - `[HealthController.java:HealthController]` - `GET /api/health` server health check
 - `[AuthController.java:AuthController]` - `/api/auth` (`POST /register`, `POST /login`, `GET /me`)
 - `[UserController.java:UserController]` - `/api/users` (`GET`, `POST`)
-- `[AccountController.java:AccountController]` - `/api/accounts` (`GET`, `POST /{provider}/connect`, `POST /{id}/auth-step`, `POST /{id}/sync`, `DELETE /{id}`)
+- `[AccountController.java:AccountController]` - `/api/accounts` (`GET`, `POST /{provider}/connect`, `POST /{id}/auth-step`, `POST /{id}/sync`, `POST /presence`, `@MessageMapping("/presence")`, `PUT /{id}/presence`, `DELETE /{id}`)
 - `[ChatController.java:ChatController]` - `/api/chats` (`GET` with optional `provider`/`accountId` filters, `GET /{id}`, `GET /{id}/avatar`)
 - `[MessageController.java:MessageController]` - `/api` (`GET /chats/{chatId}/messages` with `before`/`limit`, `POST /chats/{chatId}/messages`, `POST /messages/{id}/forward`, `GET /messages/search`)
 - `[FileController.java:FileController]` - `/api/files` (`POST` multipart upload, `GET /{id}` download, `GET /members/{id}/avatar`)

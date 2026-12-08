@@ -7,8 +7,12 @@ import ru.net.messenger.connector.capability.AttachmentLoader;
 import ru.net.messenger.connector.capability.AvatarSupport;
 import ru.net.messenger.connector.capability.ConnectorCapability;
 import ru.net.messenger.connector.capability.HistoryLoader;
+import ru.net.messenger.connector.capability.MessageDeleter;
+import ru.net.messenger.connector.capability.MessageEditor;
 import ru.net.messenger.connector.capability.MessageSender;
 import ru.net.messenger.connector.capability.PresenceSupport;
+import ru.net.messenger.connector.capability.ReadStateUpdater;
+import ru.net.messenger.connector.capability.SelfPresenceUpdater;
 import ru.net.messenger.domain.enums.ProviderType;
 
 import java.util.EnumMap;
@@ -67,6 +71,60 @@ public class ConnectorRegistry {
                 .map(HistoryLoader.class::cast);
     }
 
+    public Optional<MessageEditor> findMessageEditor(ProviderType provider) {
+        return find(provider)
+                .filter(MessageEditor.class::isInstance)
+                .map(MessageEditor.class::cast);
+    }
+
+    public MessageEditor getRequiredMessageEditor(ProviderType provider) {
+        return findMessageEditor(provider)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_IMPLEMENTED,
+                        "Message editing is not supported for " + provider
+                ));
+    }
+
+    public Optional<MessageDeleter> findMessageDeleter(ProviderType provider) {
+        return find(provider)
+                .filter(MessageDeleter.class::isInstance)
+                .map(MessageDeleter.class::cast);
+    }
+
+    public MessageDeleter getRequiredMessageDeleter(ProviderType provider) {
+        return findMessageDeleter(provider)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_IMPLEMENTED,
+                        "Message deletion is not supported for " + provider
+                ));
+    }
+
+    public Optional<ReadStateUpdater> findReadStateUpdater(ProviderType provider) {
+        return find(provider)
+                .filter(ReadStateUpdater.class::isInstance)
+                .map(ReadStateUpdater.class::cast);
+    }
+
+    public boolean supportsEdit(ProviderType provider) {
+        return findMessageEditor(provider).isPresent();
+    }
+
+    public boolean supportsDelete(ProviderType provider) {
+        return findMessageDeleter(provider).isPresent();
+    }
+
+    public boolean supportsRevokeForEveryone(ProviderType provider) {
+        return findMessageDeleter(provider)
+                .map(MessageDeleter::supportsRevokeForEveryone)
+                .orElse(false);
+    }
+
+    public boolean supportsOutgoingReadReceipts(ProviderType provider) {
+        return findReadStateUpdater(provider)
+                .map(ReadStateUpdater::supportsOutgoingReadReceipts)
+                .orElse(false);
+    }
+
     public Set<ConnectorCapability> getCapabilities(ProviderType provider) {
         MessengerConnector connector = connectors.get(provider);
         if (connector == null) {
@@ -87,6 +145,18 @@ public class ConnectorRegistry {
         }
         if (connector instanceof AttachmentLoader) {
             caps.add(ConnectorCapability.ATTACHMENT_LOADER);
+        }
+        if (connector instanceof SelfPresenceUpdater) {
+            caps.add(ConnectorCapability.SELF_PRESENCE_UPDATER);
+        }
+        if (connector instanceof MessageEditor) {
+            caps.add(ConnectorCapability.MESSAGE_EDITOR);
+        }
+        if (connector instanceof MessageDeleter) {
+            caps.add(ConnectorCapability.MESSAGE_DELETER);
+        }
+        if (connector instanceof ReadStateUpdater) {
+            caps.add(ConnectorCapability.READ_STATE_UPDATER);
         }
         return Set.copyOf(caps);
     }

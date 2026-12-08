@@ -87,13 +87,91 @@ export default function App() {
 
   function handleSelectChat(chat) {
     setSelectedChat(chat);
-    if (chat?.id) {
-      setUnreadChatIds((prev) => {
-        if (!prev.has(chat.id)) return prev;
-        const next = new Set(prev);
-        next.delete(chat.id);
-        return next;
-      });
+  }
+
+  useEffect(() => {
+    if (!auth || !selectedChat?.id) return;
+    const chatId = selectedChat.id;
+    const latestIncoming = [...messages]
+      .reverse()
+      .find((m) => m.direction === 'INCOMING' && m.externalMessageId);
+    const lastExtId = latestIncoming?.externalMessageId || null;
+
+    let hasNewerByWatermark = false;
+    if (lastExtId && /^\d+$/.test(lastExtId)) {
+      if (!selectedChat.lastReadInboxExternalId) {
+        hasNewerByWatermark = true;
+      } else if (/^\d+$/.test(selectedChat.lastReadInboxExternalId)) {
+        try {
+          hasNewerByWatermark = BigInt(lastExtId) > BigInt(selectedChat.lastReadInboxExternalId);
+        } catch {
+          hasNewerByWatermark = false;
+        }
+      }
+    }
+
+    const hasUnread = (selectedChat.unreadCount || 0) > 0 || unreadChatIds.has(chatId) || hasNewerByWatermark;
+    if (!hasUnread) return;
+
+    let timer = null;
+    const scheduleMarkRead = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (document.visibilityState !== 'visible' || selectedChatIdRef.current !== chatId) {
+          return;
+        }
+        api.markChatAsRead(chatId, lastExtId)
+          .then(() => {
+            setAllChats((prev) => prev.map((c) => (
+              c.id === chatId
+                ? { ...c, unreadCount: 0, lastReadInboxExternalId: lastExtId ?? c.lastReadInboxExternalId }
+                : c
+            )));
+            setSelectedChat((prev) => (
+              prev && prev.id === chatId
+                ? { ...prev, unreadCount: 0, lastReadInboxExternalId: lastExtId ?? prev.lastReadInboxExternalId }
+                : prev
+            ));
+            setUnreadChatIds((prev) => {
+              if (!prev.has(chatId)) return prev;
+              const next = new Set(prev);
+              next.delete(chatId);
+              return next;
+            });
+          })
+          .catch(() => {});
+      }, 1500);
+    };
+
+    scheduleMarkRead();
+    document.addEventListener('visibilitychange', scheduleMarkRead);
+    return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', scheduleMarkRead);
+    };
+  }, [auth, selectedChat?.id, selectedChat?.unreadCount, selectedChat?.lastReadInboxExternalId, unreadChatIds, messages]);
+
+  async function handleEditMessage(msg, newBody) {
+    try {
+      const updated = await api.editMessage(msg.id, newBody);
+      setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+    } catch (err) {
+      setError(err.message || 'Не удалось отредактировать сообщение');
+      throw err;
+    }
+  }
+
+  async function handleDeleteMessage(msg, forEveryone) {
+    try {
+      const deleted = await api.deleteMessage(msg.id, forEveryone);
+      if (deleted) {
+        setMessages((prev) => prev.map((m) => (m.id === deleted.id ? deleted : m)));
+      }
+    } catch (err) {
+      setError(err.message || 'Не удалось удалить сообщение');
+      throw err;
     }
   }
 
@@ -213,6 +291,8 @@ export default function App() {
                 ? {
                     ...acc,
                     status: evt.status ?? acc.status,
+                    presenceMode: evt.presenceMode ?? acc.presenceMode,
+                    selfPresence: evt.selfPresence ?? acc.selfPresence,
                     rateLimitUntil: evt.rateLimitUntil !== undefined ? evt.rateLimitUntil : acc.rateLimitUntil,
                     rateLimitReason: evt.rateLimitReason !== undefined ? evt.rateLimitReason : acc.rateLimitReason,
                   }
@@ -240,13 +320,57 @@ export default function App() {
             : prev
         );
       },
+      onChatUpdate: (evt) => {
+        if (epoch !== sessionEpochRef.current || !evt?.chatId) return;
+        const patchChat = (c) => ({
+          ...c,
+          lastReadOutboxExternalId: evt.lastReadOutboxExternalId ?? c.lastReadOutboxExternalId,
+          lastReadInboxExternalId: evt.lastReadInboxExternalId ?? c.lastReadInboxExternalId,
+          unreadCount: evt.unreadCount !== undefined ? evt.unreadCount : c.unreadCount,
+        });
+        setAllChats((prev) => prev.map((c) => (c.id === evt.chatId ? patchChat(c) : c)));
+        setSelectedChat((prev) => (prev && prev.id === evt.chatId ? patchChat(prev) : prev));
+        if (evt.unreadCount !== undefined) {
+          setUnreadChatIds((prev) => {
+            const next = new Set(prev);
+            if (evt.unreadCount > 0) {
+              next.add(evt.chatId);
+            } else {
+              next.delete(evt.chatId);
+            }
+            return next;
+          });
+        }
+      },
       onMessage: (incoming) => {
         if (epoch !== sessionEpochRef.current) return;
+        const rawPreview = incoming.deletedAt
+          ? 'Сообщение удалено'
+          : (incoming.body || incoming.subject || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        const previewText = rawPreview || (incoming.attachments?.length ? 'Вложение' : '');
+        const formattedPreview = previewText
+          ? `${incoming.direction === 'OUTGOING' && !incoming.deletedAt ? 'Вы: ' : ''}${previewText.length > 90 ? `${previewText.slice(0, 89)}…` : previewText}`
+          : null;
+        if (incoming.chatId) {
+          setAllChats((prev) =>
+            prev.map((c) =>
+              c.id === incoming.chatId
+                ? {
+                    ...c,
+                    lastMessageAt: incoming.sentAt || c.lastMessageAt,
+                    lastMessagePreview: formattedPreview || c.lastMessagePreview,
+                  }
+                : c
+            )
+          );
+        }
         if (incoming.chatId === selectedChatIdRef.current) {
           setMessages((prev) =>
-            prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
+            prev.some((m) => m.id === incoming.id)
+              ? prev.map((m) => (m.id === incoming.id ? incoming : m))
+              : [...prev, incoming]
           );
-        } else if (incoming.chatId && incoming.direction !== 'OUTGOING') {
+        } else if (incoming.chatId && incoming.direction !== 'OUTGOING' && !incoming.deletedAt) {
           setUnreadChatIds((prev) => {
             if (prev.has(incoming.chatId)) return prev;
             const next = new Set(prev);
@@ -272,6 +396,63 @@ export default function App() {
         clearTimeout(chatRefreshTimerRef.current);
         chatRefreshTimerRef.current = null;
       }
+    };
+  }, [auth]);
+
+  useEffect(() => {
+    if (!auth) return;
+    let idleTimer = null;
+    let lastSent = null;
+
+    const sendState = (state, keepalive = false) => {
+      if (lastSent === state && state !== 'ACTIVE') return;
+      lastSent = state;
+      api.reportActivity(state, keepalive).catch(() => {});
+    };
+
+    const scheduleIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idleTimer = null;
+        sendState('IDLE');
+      }, 12000);
+    };
+
+    const handleVisible = () => {
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      if (document.visibilityState === 'visible') {
+        sendState('ACTIVE');
+      } else {
+        scheduleIdle();
+      }
+    };
+
+    const handleBlur = () => scheduleIdle();
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') {
+        handleVisible();
+      }
+    };
+    const handlePageHide = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      sendState('OFFLINE', true);
+    };
+
+    handleVisible();
+    document.addEventListener('visibilitychange', handleVisible);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      document.removeEventListener('visibilitychange', handleVisible);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('pagehide', handlePageHide);
     };
   }, [auth]);
 
@@ -513,6 +694,19 @@ export default function App() {
     }
   }
 
+  async function handleChangeAccountPresence(accountId, presenceMode, status = null) {
+    try {
+      const updated = await api.updateAccountPresence(accountId, presenceMode, status);
+      if (updated) {
+        setAccounts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+      }
+    } catch (err) {
+      if (err?.status === 401) {
+        handleLogout();
+      }
+    }
+  }
+
   async function handleForward(targetChatId) {
     if (!forwardingMsg) return;
     try {
@@ -571,6 +765,7 @@ export default function App() {
             selectedAccountId={selectedAccountId}
             onSelectAccount={setSelectedAccountId}
             onOpenAccounts={() => setShowAccounts(true)}
+            onChangePresence={handleChangeAccountPresence}
             className={selectedChat ? 'hidden sm:flex' : 'flex'}
           />
 
@@ -735,6 +930,7 @@ export default function App() {
                   onLoadMore={handleLoadOlder}
                   chatTitle={selectedChat.title}
                   chatType={selectedChat.type}
+                  chatAvatarUrl={selectedChat.avatarUrl}
                   currentUsername={auth.user.username}
                   onReply={setReplyingTo}
                   onOpenThread={(msg) => {
@@ -743,6 +939,13 @@ export default function App() {
                     setInspectorOpen(true);
                   }}
                   onForward={setForwardingMsg}
+                  onEditMessage={handleEditMessage}
+                  onDeleteMessage={handleDeleteMessage}
+                  supportsEdit={Boolean(selectedChat.supportsEdit)}
+                  supportsDelete={Boolean(selectedChat.supportsDelete)}
+                  supportsRevokeForEveryone={Boolean(selectedChat.supportsRevokeForEveryone)}
+                  supportsOutgoingReadReceipts={Boolean(selectedChat.supportsOutgoingReadReceipts)}
+                  lastReadOutboxExternalId={selectedChat.lastReadOutboxExternalId}
                   onAuthError={handleLogout}
                   activeThreadId={activeThread?.id}
                 />

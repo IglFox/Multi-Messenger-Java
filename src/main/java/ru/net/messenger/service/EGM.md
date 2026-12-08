@@ -8,10 +8,11 @@ Implements core business logic for user management, JWT authentication, AES-256-
 - `[UserService.java:UserService]` - User listing and creation (`findAll`, `create`)
 - `[CryptoService.java:CryptoService]` - AES-256-GCM encryption/decryption with AAD binding (`encrypt`, `decrypt`)
 - `[AccountService.java:AccountService]` - Unified connected account management via `ConnectorRegistry` (`listUserAccounts`, `connectAccount`, `submitAuthStep`, `deleteAccount`, `aadContext`)
-- `[ChatService.java:ChatService]` - Chat listing, ownership checks, and provider chat/message sync (`listChats`, `getChat`, `syncAccountChats`, `getOwnedChat`), with internal placeholder title healing and background backfill helpers
+- `[ChatService.java:ChatService]` - Chat listing (with batch `lastMessagePreview` enrichment via `MessageRepository.findLatestPreviewsByChatIds`), ownership checks, and provider chat/message sync (`listChats`, `getChat`, `syncAccountChats`, `getOwnedChat`), with internal placeholder title healing and background backfill helpers
 - `[MessageService.java:MessageService]` - Chat message history (with `before`/`limit` pagination), sending, forwarding, search, asynchronous `@Async("incomingEventExecutor")` incoming event persistence, and sync persistence (`getChatMessages`, `sendMessage`, `forwardMessage`, `search`, `onIncomingMessage`, `saveSyncedMessages`, `truncatePreview`)
 - `[FileService.java:FileService]` - Attachment upload, local ingestion, avatar storage, and authorized download (`upload`, `uploadWithTarget`, `deleteUploadedAttachment`, `storeLocalAttachment`, `saveAvatarBytes`, `copyAvatarFile`, `loadAvatarResource`, `loadOwnedFile`, `deleteFilesQuietly`, records `DownloadFile`, `UploadedAttachment`)
-- `[RealtimeEventService.java:RealtimeEventService]` - Sends STOMP user-queue notifications (`notifyNewMessage`, `notifyAccountStatus`, `notifyPresence`)
+- `[RealtimeEventService.java:RealtimeEventService]` - Sends STOMP user-queue notifications (`notifyNewMessage`, `notifyAccountStatus`, `notifyAccountRateLimited`, `notifyAccountSelfPresence`, `notifyPresence`)
+- `[SelfPresenceService.java:SelfPresenceService]` - Coordinates browser tab activity (`ACTIVE`/`IDLE`/`OFFLINE`), STOMP session disconnect grace period (25s), and provider self-presence updates (`updateAccountPresence`, `reportBrowserActivity`) respecting parallel native clients (Telegram vs Mattermost `manual` flag)
 
 ## Invariants
 - `[CryptoService.java:CryptoService]` - `app.encryption.key` must Base64-decode to 32 bytes; payloads use `v1:` prefix with 12-byte IV and 128-bit GCM tag; `aadContext` binds ciphertext to `user:<userId>:<PROVIDER>`

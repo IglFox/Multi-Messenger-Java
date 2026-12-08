@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Forward, Mail, MessageSquareText, Reply } from 'lucide-react';
+import { Check, CheckCheck, ChevronDown, ChevronUp, Forward, Mail, MessageSquareText, Pencil, Reply, Trash2, X } from 'lucide-react';
 import { Avatar } from './ui/avatar.jsx';
 import { Badge } from './ui/badge.jsx';
 import { Tooltip } from './ui/tooltip.jsx';
@@ -70,6 +70,15 @@ function isGroupedWithPrev(prev, curr, chatTitle, chatType, currentUsername) {
   return diffMs >= 0 && diffMs < 5 * 60 * 1000;
 }
 
+function isOutgoingMessageRead(externalMessageId, lastReadOutboxExternalId) {
+  if (!externalMessageId || !lastReadOutboxExternalId) return false;
+  try {
+    return BigInt(externalMessageId) <= BigInt(lastReadOutboxExternalId);
+  } catch {
+    return false;
+  }
+}
+
 export default function MessageList({
   chatId,
   messages,
@@ -81,10 +90,18 @@ export default function MessageList({
   onLoadMore,
   chatTitle,
   chatType,
+  chatAvatarUrl = null,
   currentUsername,
   onReply,
   onOpenThread,
   onForward,
+  onEditMessage,
+  onDeleteMessage,
+  supportsEdit = false,
+  supportsDelete = false,
+  supportsRevokeForEveryone = false,
+  supportsOutgoingReadReceipts = false,
+  lastReadOutboxExternalId = null,
   onAuthError,
   activeThreadId,
 }) {
@@ -97,6 +114,11 @@ export default function MessageList({
   loadStateRef.current = { hasMore, isLoadingMore, historyFullySynced, rateLimitUntil, autoLoadBlocked, onLoadMore };
   const [expandedEmails, setExpandedEmails] = useState({});
   const [emailHeights, setEmailHeights] = useState({});
+  const [editingMsgId, setEditingMsgId] = useState(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [editSubmitting, setEditSubmitting] = useState(false);
+  const [deletingMsgId, setDeletingMsgId] = useState(null);
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
   const toggleEmailExpand = (id) => {
     setExpandedEmails((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -186,12 +208,21 @@ export default function MessageList({
     }
   }
 
-  const visibleMessages = messages.filter(
-    (m) => !(m.threadRootExternalId && rootExtIds.has(m.threadRootExternalId))
-  );
+  const visibleMessages = messages.filter((m) => {
+    if (m.threadRootExternalId && rootExtIds.has(m.threadRootExternalId)) {
+      return false;
+    }
+    if (m.deletedAt) {
+      const hasReplies = m.externalMessageId && (replyCountByRoot.get(m.externalMessageId) || 0) > 0;
+      if (!hasReplies && activeThreadId !== m.id) {
+        return false;
+      }
+    }
+    return true;
+  });
 
   return (
-    <div ref={containerRef} onScroll={handleScroll} className="flex-1 overflow-y-auto py-4">
+    <div ref={containerRef} onScroll={handleScroll} className="message-scroll-container flex-1 overflow-y-auto py-4">
       {hasMore && onLoadMore && !rateLimitUntil && (
         <div className="flex justify-center pb-3">
           <button
@@ -226,6 +257,13 @@ export default function MessageList({
           const threadReplies = !msg.threadRootExternalId && msg.externalMessageId
             ? replyCountByRoot.get(msg.externalMessageId) || 0
             : 0;
+          const isDeleted = Boolean(msg.deletedAt);
+          const isEditing = editingMsgId === msg.id;
+          const isConfirmingDelete = deletingMsgId === msg.id;
+          const canEdit = !isDeleted && isOutgoing && supportsEdit && Boolean(msg.externalMessageId) && Boolean(onEditMessage);
+          const canDelete = !isDeleted && supportsDelete && Boolean(onDeleteMessage);
+          const isReadByPeer = isOutgoing && !isDeleted && supportsOutgoingReadReceipts
+            && isOutgoingMessageRead(msg.externalMessageId, lastReadOutboxExternalId);
 
           const next = idx < visibleMessages.length - 1 ? visibleMessages[idx + 1] : null;
           const isLastInGroup =
@@ -237,7 +275,7 @@ export default function MessageList({
             <div key={msg.id} className="px-4 sm:px-5">
               {showDateDivider && (
                 <div className="flex items-center justify-center my-4">
-                  <span className="rounded-full border border-border bg-muted/70 backdrop-blur-md px-3.5 py-1 text-[11px] font-medium text-muted-foreground shadow-xs">
+                  <span className="rounded-full border border-border bg-card/90 px-3.5 py-1 text-[11px] font-medium text-muted-foreground shadow-xs">
                     {formatDayLabel(msg.sentAt)}
                   </span>
                 </div>
@@ -247,14 +285,18 @@ export default function MessageList({
                 className={cn(
                   'group relative flex items-end gap-2.5',
                   isOutgoing ? 'justify-end' : 'justify-start',
-                  grouped ? 'mt-1' : 'mt-3'
+                  grouped ? 'mt-1.5' : 'mt-3'
                 )}
               >
                 {/* Incoming Avatar on bottom-left of group */}
                 {!isOutgoing && (
                   <div className="w-8 shrink-0 flex justify-center">
                     {isLastInGroup ? (
-                      <Avatar name={displayName} src={msg.senderAvatarUrl} size="sm" />
+                      <Avatar
+                        name={displayName}
+                        src={msg.senderAvatarUrl || (chatType === 'PRIVATE' ? chatAvatarUrl : null)}
+                        size="sm"
+                      />
                     ) : null}
                   </div>
                 )}
@@ -262,7 +304,7 @@ export default function MessageList({
                 {/* Bubble Container */}
                 <div
                   className={cn(
-                    'relative max-w-[82%] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5 transition-all',
+                    'relative max-w-[82%] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5',
                     isOutgoing
                       ? 'bubble-outgoing rounded-br-md shadow-sm'
                       : 'bubble-incoming rounded-bl-md text-foreground',
@@ -270,10 +312,11 @@ export default function MessageList({
                   )}
                 >
                   {/* Hover Action Bar */}
+                  {!isDeleted && (
                   <div
                     className={cn(
-                      'opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute -top-3.5 z-10 flex items-center gap-0.5 rounded-full border border-border bg-popover/95 backdrop-blur-md p-0.5 shadow-md',
-                      isOutgoing ? 'left-2' : 'right-2'
+                      'opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-events-none group-hover:pointer-events-auto focus-within:pointer-events-auto transition-opacity absolute top-1/2 -translate-y-1/2 z-10 flex items-center gap-0.5 rounded-full border border-border bg-popover p-0.5 shadow-md',
+                      isOutgoing ? 'right-full mr-1.5' : 'left-full ml-1.5'
                     )}
                   >
                     <Tooltip content="Ответить">
@@ -303,7 +346,37 @@ export default function MessageList({
                         <Forward className="h-3 w-3" />
                       </button>
                     </Tooltip>
+                    {canEdit && (
+                      <Tooltip content="Редактировать">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeletingMsgId(null);
+                            setEditingMsgId(msg.id);
+                            setEditDraft(msg.body || '');
+                          }}
+                          className="h-6 w-6 rounded-full flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                      </Tooltip>
+                    )}
+                    {canDelete && (
+                      <Tooltip content="Удалить">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMsgId(null);
+                            setDeletingMsgId(isConfirmingDelete ? null : msg.id);
+                          }}
+                          className="h-6 w-6 rounded-full flex items-center justify-center text-muted-foreground hover:bg-destructive/15 hover:text-destructive cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </Tooltip>
+                    )}
                   </div>
+                  )}
 
                   {/* Sender name for incoming group messages */}
                   {!isOutgoing && !grouped && chatType !== 'PRIVATE' && (
@@ -325,7 +398,59 @@ export default function MessageList({
                     </div>
                   )}
 
-                  {msg.provider === 'EMAIL' ? (
+                  {isDeleted ? (
+                    <p className={cn(
+                      'text-[13px] italic',
+                      isOutgoing ? 'text-white/75' : 'text-muted-foreground'
+                    )}>
+                      Сообщение удалено
+                    </p>
+                  ) : isEditing ? (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const trimmed = editDraft.trim();
+                        if (!trimmed || editSubmitting) return;
+                        setEditSubmitting(true);
+                        try {
+                          await onEditMessage(msg, trimmed);
+                          setEditingMsgId(null);
+                        } finally {
+                          setEditSubmitting(false);
+                        }
+                      }}
+                      className="space-y-1.5 min-w-[200px]"
+                    >
+                      <textarea
+                        value={editDraft}
+                        onChange={(e) => setEditDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setEditingMsgId(null);
+                          }
+                        }}
+                        rows={2}
+                        autoFocus
+                        className="w-full rounded-xl bg-background/90 text-foreground border border-border px-2.5 py-1.5 text-[13px] outline-none focus:ring-2 focus:ring-primary/30 resize-y"
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingMsgId(null)}
+                          className="rounded-lg px-2 py-0.5 text-[11px] bg-black/15 hover:bg-black/25 cursor-pointer"
+                        >
+                          Отмена
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={editSubmitting || !editDraft.trim()}
+                          className="rounded-lg px-2.5 py-0.5 text-[11px] font-medium bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 cursor-pointer"
+                        >
+                          {editSubmitting ? '...' : 'Сохранить'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : msg.provider === 'EMAIL' ? (
                     <div className="mt-0.5">
                       {msg.subject && (
                         <div className="flex items-center gap-1.5 pb-2 mb-2 border-b border-border/60 text-[13px] font-semibold">
@@ -447,7 +572,57 @@ export default function MessageList({
 
                   <AttachmentList attachments={msg.attachments} onAuthError={onAuthError} />
 
-                  <div className="mt-1 flex items-center justify-end gap-2">
+                  {isConfirmingDelete && (
+                    <div className="mt-2 pt-1.5 border-t border-border/40 flex flex-wrap items-center justify-end gap-1.5 text-[11px]">
+                      <span className={isOutgoing ? 'text-white/80 mr-auto' : 'text-muted-foreground mr-auto'}>
+                        Удалить?
+                      </span>
+                      {supportsRevokeForEveryone && (
+                        <button
+                          type="button"
+                          disabled={deleteSubmitting}
+                          onClick={async () => {
+                            setDeleteSubmitting(true);
+                            try {
+                              await onDeleteMessage(msg, true);
+                              setDeletingMsgId(null);
+                            } finally {
+                              setDeleteSubmitting(false);
+                            }
+                          }}
+                          className="rounded-lg px-2 py-0.5 bg-destructive text-destructive-foreground hover:bg-destructive/90 font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          У всех
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={deleteSubmitting}
+                        onClick={async () => {
+                          setDeleteSubmitting(true);
+                          try {
+                            await onDeleteMessage(msg, false);
+                            setDeletingMsgId(null);
+                          } finally {
+                            setDeleteSubmitting(false);
+                          }
+                        }}
+                        className="rounded-lg px-2 py-0.5 bg-black/20 hover:bg-black/30 font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        {supportsRevokeForEveryone ? 'У себя' : 'Удалить'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingMsgId(null)}
+                        className="rounded-lg p-0.5 hover:bg-black/20 cursor-pointer"
+                        title="Отмена"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="mt-1 flex items-center justify-end gap-1.5">
                     {threadReplies > 0 && (
                       <button
                         type="button"
@@ -465,6 +640,16 @@ export default function MessageList({
                         </span>
                       </button>
                     )}
+                    {msg.editedAt && !isDeleted && (
+                      <span
+                        className={cn(
+                          'text-[10px] italic select-none',
+                          isOutgoing ? 'text-white/70' : 'text-muted-foreground'
+                        )}
+                      >
+                        изменено
+                      </span>
+                    )}
                     <span
                       className={cn(
                         'text-[10px] tabular-nums select-none',
@@ -473,6 +658,13 @@ export default function MessageList({
                     >
                       {timeStr}
                     </span>
+                    {isOutgoing && !isDeleted && (
+                      isReadByPeer ? (
+                        <CheckCheck className="h-3.5 w-3.5 text-sky-200 shrink-0" title="Прочитано" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5 text-white/75 shrink-0" title="Отправлено" />
+                      )
+                    )}
                   </div>
                 </div>
               </div>

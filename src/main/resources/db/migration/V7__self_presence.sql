@@ -1,0 +1,3 @@
+ALTER TABLE connected_accounts
+    ADD COLUMN presence_mode VARCHAR(16) NOT NULL DEFAULT 'AUTO',
+    ADD COLUMN self_presence VARCHAR(16) NOT NULL DEFAULT 'UNKNOWN';

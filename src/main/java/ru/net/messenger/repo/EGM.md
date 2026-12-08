@@ -8,11 +8,12 @@ Provides Spring Data JPA repositories for persisting and querying users, connect
 - `[ConnectedAccountRepository.java:ConnectedAccountRepository]` - `JpaRepository<ConnectedAccount, Long>` (`findAllByUserIdOrderByCreatedAtDesc`, `findByIdAndUserId`, `existsByUserIdAndProviderAndAccountIdentifier`, `findAllByStatus`)
 - `[ChatRepository.java:ChatRepository]` - `JpaRepository<Chat, Long>` (`findAllByUserIdWithAccount`, `findByConnectedAccountIdAndExternalChatId`, `findByIdAndConnectedAccountUserId`, `findAllByConnectedAccountIdAndTitleStartingWith`)
 - `[ChatMemberRepository.java:ChatMemberRepository]` - `JpaRepository<ChatMember, Long>` (`findByChatIdAndExternalUserId`, `findByIdAndChatConnectedAccountUserId`)
-- `[MessageRepository.java:MessageRepository]` - `JpaRepository<Message, Long>` (`findRecentByChatId`, `findRecentByChatIdBefore`, `searchByUserId`, `findByChatIdAndExternalMessageId`)
+- `[MessageRepository.java:MessageRepository]` - `JpaRepository<Message, Long>` (`findRecentByChatId`, `findRecentByChatIdBefore`, `searchByUserId`, `findByChatIdAndExternalMessageId`, `findLatestPreviewsByChatIds`, `LatestMessageProjection`)
 - `[AttachmentRepository.java:AttachmentRepository]` - `JpaRepository<Attachment, Long>` (`findAllByMessageIdIn`, `findStoragePathsByAccountId`)
 
 ## Invariants
 - `[ChatRepository.java:ChatRepository.findAllByUserIdWithAccount]`, `[MessageRepository.java:MessageRepository.findRecentByChatId]`, `[MessageRepository.java:MessageRepository.findRecentByChatIdBefore]`, `[MessageRepository.java:MessageRepository.searchByUserId]` - Use `JOIN FETCH` / `LEFT JOIN FETCH` to eagerly load `connectedAccount`, `chat`, and `senderMember` in a single query and avoid N+1 lazy loading
+- `[MessageRepository.java:MessageRepository.findLatestPreviewsByChatIds]` - Uses PostgreSQL `DISTINCT ON (m.chat_id)` to fetch the latest message preview per chat in a single batch query
 - `[ChatRepository.java:ChatRepository.findByIdAndConnectedAccountUserId]`, `[ChatMemberRepository.java:ChatMemberRepository.findByIdAndChatConnectedAccountUserId]`, `[ConnectedAccountRepository.java:ConnectedAccountRepository.findByIdAndUserId]`, `[MessageRepository.java:MessageRepository.searchByUserId]` - Scope lookups by `userId` to enforce tenant ownership
 
 ## Side Effects
