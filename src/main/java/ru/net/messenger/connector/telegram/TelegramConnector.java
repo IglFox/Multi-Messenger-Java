@@ -5,10 +5,12 @@ import it.tdlight.client.SimpleTelegramClient;
 import it.tdlight.jni.TdApi;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 import ru.net.messenger.connector.AbstractMessengerConnector;
+import ru.net.messenger.connector.ConnectorCapabilities;
 import ru.net.messenger.connector.capability.AvatarSupport;
 import ru.net.messenger.connector.capability.HistoryLoader;
 import ru.net.messenger.connector.capability.MessageSender;
@@ -50,11 +52,15 @@ public class TelegramConnector extends AbstractMessengerConnector implements Mes
 
     private static final Logger log = LoggerFactory.getLogger(TelegramConnector.class);
 
+    private static final ConnectorCapabilities CAPABILITIES =
+            new ConnectorCapabilities(true, false, false, true);
+
     private final TelegramSessionManager sessionManager;
     private final TelegramMapper mapper;
     private final TelegramRateLimitGuard rateLimitGuard;
     private final FileService fileService;
     private final ConnectorEventSink eventSink;
+    private final Path sessionsRoot;
     private final Set<Long> selfSentAttachmentIds = ConcurrentHashMap.newKeySet();
     private final Set<Long> avatarSyncInProgress = ConcurrentHashMap.newKeySet();
 
@@ -65,7 +71,8 @@ public class TelegramConnector extends AbstractMessengerConnector implements Mes
             TelegramMapper mapper,
             TelegramRateLimitGuard rateLimitGuard,
             FileService fileService,
-            ConnectorEventSink eventSink
+            ConnectorEventSink eventSink,
+            @Value("${app.telegram.sessions-dir:./tdlib-sessions}") String sessionsDir
     ) {
         super(cryptoService, objectMapper);
         this.sessionManager = sessionManager;
@@ -73,6 +80,7 @@ public class TelegramConnector extends AbstractMessengerConnector implements Mes
         this.rateLimitGuard = rateLimitGuard;
         this.fileService = fileService;
         this.eventSink = eventSink;
+        this.sessionsRoot = Path.of(sessionsDir);
     }
 
     @Override
@@ -86,8 +94,18 @@ public class TelegramConnector extends AbstractMessengerConnector implements Mes
     }
 
     @Override
-    public boolean requiresSessionDir() {
-        return true;
+    public ConnectorCapabilities capabilities() {
+        return CAPABILITIES;
+    }
+
+    @Override
+    public String prepareSessionPath(Long userId, Long accountId) {
+        return sessionsRoot.resolve("user-" + userId).resolve("acc-" + accountId).toString();
+    }
+
+    @Override
+    public boolean isPlaceholderTitle(String title) {
+        return title != null && title.startsWith("Telegram #");
     }
 
     @Override

@@ -27,7 +27,15 @@ public interface MessengerConnector {
         return AccountStatus.ACTIVE;
     }
 
-    default boolean requiresSessionDir() {
+    default ConnectorCapabilities capabilities() {
+        return ConnectorCapabilities.pollingDefault();
+    }
+
+    default String prepareSessionPath(Long userId, Long accountId) {
+        return null;
+    }
+
+    default boolean isPlaceholderTitle(String title) {
         return false;
     }
 

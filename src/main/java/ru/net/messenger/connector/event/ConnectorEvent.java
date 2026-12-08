@@ -21,6 +21,8 @@ public sealed interface ConnectorEvent permits
         ConnectorEvent.AccountStatusChangedEvent,
         ConnectorEvent.AccountRateLimitedEvent {
 
+    Long accountId();
+
     record MessageUpsertedEvent(
             Long accountId,
             String externalChatId,

@@ -7,6 +7,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.connector.event.ConnectorEvent;
 import ru.net.messenger.connector.model.ExternalChatDto;
 import ru.net.messenger.connector.model.ExternalMessageDto;
@@ -47,6 +48,7 @@ public class IngestionService {
     private final ConnectedAccountRepository accountRepository;
     private final FileService fileService;
     private final RealtimeEventService realtimeEventService;
+    private final ConnectorRegistry connectorRegistry;
     private final TransactionTemplate transactionTemplate;
 
     public IngestionService(
@@ -56,6 +58,7 @@ public class IngestionService {
             ConnectedAccountRepository accountRepository,
             FileService fileService,
             RealtimeEventService realtimeEventService,
+            ConnectorRegistry connectorRegistry,
             TransactionTemplate transactionTemplate
     ) {
         this.messageRepository = messageRepository;
@@ -64,10 +67,10 @@ public class IngestionService {
         this.accountRepository = accountRepository;
         this.fileService = fileService;
         this.realtimeEventService = realtimeEventService;
+        this.connectorRegistry = connectorRegistry;
         this.transactionTemplate = transactionTemplate;
     }
 
-    @Async("incomingEventExecutor")
     @EventListener
     public void onConnectorEvent(ConnectorEvent event) {
         switch (event) {
@@ -84,59 +87,50 @@ public class IngestionService {
             return;
         }
         ExternalChatDto ext = event.chat();
-        try {
-            transactionTemplate.executeWithoutResult(tx -> {
-                Chat existing = chatRepository
-                        .findByConnectedAccountIdAndExternalChatId(event.accountId(), ext.externalChatId())
-                        .orElse(null);
-                if (existing == null) {
-                    if (ext.type() == null || ext.title() == null) {
-                        return;
-                    }
-                    ConnectedAccount account = accountRepository.findById(event.accountId()).orElse(null);
-                    if (account == null) {
-                        return;
-                    }
-                    Chat created = new Chat(account, ext.externalChatId(), ext.type(), ext.title());
-                    if (ext.avatarPath() != null && !ext.avatarPath().isBlank()) {
-                        created.setAvatarPath(ext.avatarPath());
-                    }
-                    if (ext.presenceStatus() != null) {
-                        created.setPresenceStatus(ext.presenceStatus());
-                    }
-                    if (ext.lastSeenAt() != null) {
-                        created.setLastSeenAt(ext.lastSeenAt());
-                    }
-                    if (ext.lastMessageAt() != null) {
-                        created.setLastMessageAt(ext.lastMessageAt());
-                    }
-                    chatRepository.save(created);
+        transactionTemplate.executeWithoutResult(tx -> {
+            if (ext.type() != null && ext.title() != null && !ext.title().isBlank()) {
+                if (!accountRepository.existsById(event.accountId())) {
                     return;
                 }
-                if (ext.type() != null) {
-                    existing.setType(ext.type());
-                }
-                if (ext.title() != null && !ext.title().isBlank()) {
-                    existing.setTitle(ext.title());
-                }
-                if (ext.avatarPath() != null && !ext.avatarPath().isBlank()) {
-                    existing.setAvatarPath(ext.avatarPath());
-                }
-                if (ext.presenceStatus() != null) {
-                    existing.setPresenceStatus(ext.presenceStatus());
-                }
-                if (ext.lastSeenAt() != null) {
-                    existing.setLastSeenAt(ext.lastSeenAt());
-                }
-                if (ext.lastMessageAt() != null
-                        && (existing.getLastMessageAt() == null || ext.lastMessageAt().isAfter(existing.getLastMessageAt()))) {
-                    existing.setLastMessageAt(ext.lastMessageAt());
-                }
-                chatRepository.save(existing);
-            });
-        } catch (DataIntegrityViolationException e) {
-            log.debug("Concurrent chat upsert for account {} chat {}", event.accountId(), ext.externalChatId());
-        }
+                chatRepository.upsertChat(
+                        event.accountId(),
+                        ext.externalChatId(),
+                        ext.type().name(),
+                        ext.title(),
+                        ext.avatarPath() != null && !ext.avatarPath().isBlank() ? ext.avatarPath() : null,
+                        ext.presenceStatus() != null ? ext.presenceStatus().name() : null,
+                        ext.lastSeenAt(),
+                        ext.lastMessageAt()
+                );
+                return;
+            }
+            Chat existing = chatRepository
+                    .findByConnectedAccountIdAndExternalChatId(event.accountId(), ext.externalChatId())
+                    .orElse(null);
+            if (existing == null) {
+                return;
+            }
+            if (ext.type() != null) {
+                existing.setType(ext.type());
+            }
+            if (ext.title() != null && !ext.title().isBlank()) {
+                existing.setTitle(ext.title());
+            }
+            if (ext.avatarPath() != null && !ext.avatarPath().isBlank()) {
+                existing.setAvatarPath(ext.avatarPath());
+            }
+            if (ext.presenceStatus() != null) {
+                existing.setPresenceStatus(ext.presenceStatus());
+            }
+            if (ext.lastSeenAt() != null) {
+                existing.setLastSeenAt(ext.lastSeenAt());
+            }
+            if (ext.lastMessageAt() != null
+                    && (existing.getLastMessageAt() == null || ext.lastMessageAt().isAfter(existing.getLastMessageAt()))) {
+                existing.setLastMessageAt(ext.lastMessageAt());
+            }
+            chatRepository.save(existing);
+        });
     }
 
     public void ingestMessage(ConnectorEvent.MessageUpsertedEvent event) {
@@ -162,7 +156,7 @@ public class IngestionService {
                     ? ext.senderName()
                     : event.chatTitle();
             ChatMember senderMember = ensureMember(
-                    chatInfo.chatId(), memberExtId, memberName, event.chatTitle(), ext.senderAvatarPath());
+                    chatInfo.chatId(), chatInfo.provider(), memberExtId, memberName, event.chatTitle(), ext.senderAvatarPath());
 
             PersistedMessage persisted;
             try {
@@ -203,7 +197,7 @@ public class IngestionService {
                             chat.setAvatarPath(ext.senderAvatarPath());
                         }
                         if (ext.senderName() != null && !ext.senderName().isBlank()
-                                && !ext.senderName().startsWith("Telegram #")) {
+                                && !isPlaceholderTitle(chatInfo.provider(), ext.senderName())) {
                             chat.setTitle(ext.senderName());
                         }
                     }
@@ -277,6 +271,7 @@ public class IngestionService {
                 if (chat == null) {
                     return List.of();
                 }
+                ProviderType provider = chat.getConnectedAccount() != null ? chat.getConnectedAccount().getProvider() : null;
                 Map<String, ChatMember> memberCache = new HashMap<>();
                 List<MessageDto> savedDtos = new ArrayList<>();
                 Instant maxTimestamp = chat.getLastMessageAt();
@@ -294,7 +289,7 @@ public class IngestionService {
                         senderMember = memberCache.get(extUserId);
                         if (senderMember == null) {
                             senderMember = ensureMemberInTx(
-                                    chat, extUserId, extMsg.senderName(), null, extMsg.senderAvatarPath());
+                                    chat, provider, extUserId, extMsg.senderName(), null, extMsg.senderAvatarPath());
                             if (senderMember != null) {
                                 memberCache.put(extUserId, senderMember);
                             }
@@ -357,7 +352,8 @@ public class IngestionService {
                     ChatMember senderMember = null;
                     if (extMsg.senderExternalId() != null || extMsg.senderName() != null) {
                         String extUserId = extMsg.senderExternalId() != null ? extMsg.senderExternalId() : extMsg.senderName();
-                        senderMember = ensureMember(chatId, extUserId, extMsg.senderName(), null, extMsg.senderAvatarPath());
+                        ProviderType provider = chat.getConnectedAccount() != null ? chat.getConnectedAccount().getProvider() : null;
+                        senderMember = ensureMember(chatId, provider, extUserId, extMsg.senderName(), null, extMsg.senderAvatarPath());
                     }
                     Instant timestamp = extMsg.sentAt() != null ? extMsg.sentAt() : Instant.now();
                     String preview = extMsg.replyPreview();
@@ -465,15 +461,17 @@ public class IngestionService {
                 }
                 Chat chat = chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, externalChatId)
                         .orElseGet(() -> chatRepository.save(new Chat(account, externalChatId, fallbackType, fallbackTitle)));
-                if (fallbackTitle != null && !fallbackTitle.isBlank() && !fallbackTitle.startsWith("Telegram #")) {
+                if (fallbackTitle != null && !fallbackTitle.isBlank()
+                        && !isPlaceholderTitle(account.getProvider(), fallbackTitle)) {
                     String currentTitle = chat.getTitle();
-                    if (currentTitle == null || currentTitle.isBlank() || currentTitle.startsWith("Telegram #")) {
+                    if (currentTitle == null || currentTitle.isBlank()
+                            || isPlaceholderTitle(account.getProvider(), currentTitle)) {
                         chat.setTitle(fallbackTitle);
                         chat.setType(fallbackType);
                         chatRepository.save(chat);
                     }
                 }
-                return new ChatInfo(chat.getId(), account.getUser().getId());
+                return new ChatInfo(chat.getId(), account.getUser().getId(), account.getProvider());
             });
         } catch (DataIntegrityViolationException e) {
             return transactionTemplate.execute(status -> {
@@ -482,7 +480,7 @@ public class IngestionService {
                     return null;
                 }
                 return chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, externalChatId)
-                        .map(c -> new ChatInfo(c.getId(), account.getUser().getId()))
+                        .map(c -> new ChatInfo(c.getId(), account.getUser().getId(), account.getProvider()))
                         .orElse(null);
             });
         }
@@ -490,6 +488,7 @@ public class IngestionService {
 
     private ChatMember ensureMember(
             Long chatId,
+            ProviderType provider,
             String externalUserId,
             String displayName,
             String chatTitle,
@@ -504,7 +503,7 @@ public class IngestionService {
                 if (chat == null) {
                     return null;
                 }
-                return ensureMemberInTx(chat, externalUserId, resolvedName, chatTitle, avatarPath);
+                return ensureMemberInTx(chat, provider, externalUserId, resolvedName, chatTitle, avatarPath);
             });
         } catch (DataIntegrityViolationException e) {
             return transactionTemplate.execute(status ->
@@ -515,6 +514,7 @@ public class IngestionService {
 
     private ChatMember ensureMemberInTx(
             Chat chat,
+            ProviderType provider,
             String externalUserId,
             String displayName,
             String chatTitle,
@@ -528,7 +528,8 @@ public class IngestionService {
                 .orElse(null);
         if (existing != null) {
             boolean dirty = false;
-            if (resolvedName != null && !resolvedName.isBlank() && !resolvedName.startsWith("Telegram #")
+            if (resolvedName != null && !resolvedName.isBlank()
+                    && !isPlaceholderTitle(provider, resolvedName)
                     && !resolvedName.equals(existing.getDisplayName())) {
                 existing.setDisplayName(resolvedName);
                 dirty = true;
@@ -542,7 +543,16 @@ public class IngestionService {
         return chatMemberRepository.save(new ChatMember(chat, externalUserId, resolvedName, avatarPath));
     }
 
-    private record ChatInfo(Long chatId, Long userId) {
+    private boolean isPlaceholderTitle(ProviderType provider, String title) {
+        if (provider == null || title == null || title.isBlank()) {
+            return false;
+        }
+        return connectorRegistry.find(provider)
+                .map(c -> c.isPlaceholderTitle(title))
+                .orElse(false);
+    }
+
+    private record ChatInfo(Long chatId, Long userId, ProviderType provider) {
     }
 
     private record PersistedMessage(MessageDto dto, boolean created) {

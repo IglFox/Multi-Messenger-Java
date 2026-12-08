@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
+import ru.net.messenger.connector.ConnectorCapabilities;
 import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.connector.MessengerConnector;
 import ru.net.messenger.connector.capability.HistoryLoader;
@@ -105,10 +106,10 @@ public class ChatService {
 
         ConnectorAccountContext accountContext = JpaActiveAccountProvider.toContext(account);
         MessengerConnector connector = connectorRegistry.getRequired(account.getProvider());
+        ConnectorCapabilities capabilities = connector.capabilities();
         List<ExternalChatDto> externalChats = connector.syncChats(accountContext);
-        boolean isTelegram = account.getProvider() == ProviderType.TELEGRAM;
         Map<String, List<ExternalMessageDto>> messagesByChat = Map.of();
-        if (!isTelegram) {
+        if (capabilities.supportsInitialBatchFetch()) {
             List<String> topChatIds = externalChats.stream()
                     .limit(INITIAL_SYNC_CHATS)
                     .map(ExternalChatDto::externalChatId)
@@ -121,7 +122,7 @@ public class ChatService {
             if (savedChat == null) {
                 continue;
             }
-            if (!isTelegram) {
+            if (capabilities.supportsInitialBatchFetch()) {
                 ingestionService.ingestHistoryBatch(account.getId(), savedChat.getId(),
                         messagesByChat.getOrDefault(ext.externalChatId(), List.of()));
             }
@@ -132,14 +133,17 @@ public class ChatService {
         } catch (Exception e) {
             log.debug("Placeholder title healing failed for account {}: {}", account.getId(), e.getMessage());
         }
-        if (!isTelegram) {
+        if (capabilities.supportsBackgroundBackfill()) {
             startBackgroundBackfill(accountContext, externalChats.stream().limit(INITIAL_SYNC_CHATS).toList());
         }
     }
 
     private void healPlaceholderChatTitles(ConnectorAccountContext account, MessengerConnector connector) {
         List<Chat> broken = transactionTemplate.execute(status ->
-                chatRepository.findAllByConnectedAccountIdAndTitleStartingWith(account.accountId(), "Telegram #")
+                chatRepository.findAllByConnectedAccountId(account.accountId()).stream()
+                        .filter(c -> c.getTitle() == null || c.getTitle().isBlank()
+                                || connector.isPlaceholderTitle(c.getTitle()))
+                        .toList()
         );
         if (broken == null || broken.isEmpty()) {
             return;

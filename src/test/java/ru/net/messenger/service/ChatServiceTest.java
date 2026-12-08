@@ -11,6 +11,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
+import ru.net.messenger.connector.ConnectorCapabilities;
 import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.connector.MessengerConnector;
 import ru.net.messenger.connector.model.ConnectorAccountContext;
@@ -98,6 +99,7 @@ class ChatServiceTest {
     void syncAccountChats_telegram_syncsOnlyChatsWithoutFetchingHistory() {
         when(accountRepository.findByIdAndUserId(10L, 1L)).thenReturn(Optional.of(tgAccount));
         when(connectorRegistry.getRequired(ProviderType.TELEGRAM)).thenReturn(connector);
+        when(connector.capabilities()).thenReturn(new ConnectorCapabilities(true, false, false, true));
 
         ExternalChatDto extChat = new ExternalChatDto("101", ChatType.PRIVATE, "Ivan", Instant.now(), null, null, null);
         when(connector.syncChats(any(ConnectorAccountContext.class))).thenReturn(List.of(extChat));
@@ -108,7 +110,7 @@ class ChatServiceTest {
             ReflectionTestUtils.setField(c, "id", 50L);
             return c;
         });
-        when(chatRepository.findAllByConnectedAccountIdAndTitleStartingWith(10L, "Telegram #"))
+        when(chatRepository.findAllByConnectedAccountId(10L))
                 .thenReturn(List.of());
 
         chatService.syncAccountChats(1L, 10L);
@@ -122,6 +124,7 @@ class ChatServiceTest {
     void syncAccountChats_mattermost_syncsChatsAndMessages() {
         when(accountRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(mmAccount));
         when(connectorRegistry.getRequired(ProviderType.MATTERMOST)).thenReturn(connector);
+        when(connector.capabilities()).thenReturn(ConnectorCapabilities.pollingDefault());
 
         ExternalChatDto extChat = new ExternalChatDto("202", ChatType.GROUP, "MM", Instant.now(), null, null, null);
         when(connector.syncChats(any(ConnectorAccountContext.class))).thenReturn(List.of(extChat));
@@ -134,7 +137,7 @@ class ChatServiceTest {
             ReflectionTestUtils.setField(c, "id", 51L);
             return c;
         });
-        when(chatRepository.findAllByConnectedAccountIdAndTitleStartingWith(20L, "Telegram #"))
+        when(chatRepository.findAllByConnectedAccountId(20L))
                 .thenReturn(List.of());
 
         chatService.syncAccountChats(1L, 20L);

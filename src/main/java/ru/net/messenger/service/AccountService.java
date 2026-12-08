@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,7 +40,6 @@ public class AccountService {
     private final ObjectMapper objectMapper;
     private final ConnectorRegistry connectorRegistry;
     private final TransactionTemplate transactionTemplate;
-    private final Path sessionsRoot;
 
     public AccountService(
             ConnectedAccountRepository accountRepository,
@@ -51,8 +49,7 @@ public class AccountService {
             CryptoService cryptoService,
             ObjectMapper objectMapper,
             ConnectorRegistry connectorRegistry,
-            TransactionTemplate transactionTemplate,
-            @Value("${app.telegram.sessions-dir:./tdlib-sessions}") String sessionsDir
+            TransactionTemplate transactionTemplate
     ) {
         this.accountRepository = accountRepository;
         this.attachmentRepository = attachmentRepository;
@@ -62,7 +59,6 @@ public class AccountService {
         this.objectMapper = objectMapper;
         this.connectorRegistry = connectorRegistry;
         this.transactionTemplate = transactionTemplate;
-        this.sessionsRoot = Path.of(sessionsDir);
     }
 
     @Transactional(readOnly = true)
@@ -84,7 +80,8 @@ public class AccountService {
         if (identifier.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Account identifier is required");
         }
-        String encrypted = (credentialsPayload != null && !credentialsPayload.isEmpty() && !connector.requiresSessionDir())
+        boolean requiresSessionDir = connector.capabilities().requiresSessionDir();
+        String encrypted = (credentialsPayload != null && !credentialsPayload.isEmpty() && !requiresSessionDir)
                 ? cryptoService.encrypt(toJson(credentialsPayload), aadContext(userId, provider))
                 : null;
 
@@ -95,10 +92,9 @@ public class AccountService {
             account.setEncryptedCredentials(encrypted);
             account.setStatus(connector.initialStatus());
             ConnectedAccount persisted = accountRepository.save(account);
-            if (connector.requiresSessionDir()) {
-                persisted.setSessionPath(
-                        sessionsRoot.resolve("user-" + userId).resolve("acc-" + persisted.getId()).toString()
-                );
+            String sessionPath = connector.prepareSessionPath(userId, persisted.getId());
+            if (sessionPath != null && !sessionPath.isBlank()) {
+                persisted.setSessionPath(sessionPath);
                 persisted = accountRepository.save(persisted);
             }
             return persisted;

@@ -36,4 +36,14 @@ class ArchitectureRulesTest {
             noClasses()
                     .that().resideInAPackage("ru.net.messenger.web..")
                     .should().dependOnClassesThat().resideInAPackage("ru.net.messenger.connector..");
+
+    @ArchTest
+    static final ArchRule service_should_not_depend_on_specific_connector_implementations =
+            noClasses()
+                    .that().resideInAPackage("ru.net.messenger.service..")
+                    .should().dependOnClassesThat().resideInAnyPackage(
+                            "ru.net.messenger.connector.telegram..",
+                            "ru.net.messenger.connector.mattermost..",
+                            "ru.net.messenger.connector.email.."
+                    );
 }

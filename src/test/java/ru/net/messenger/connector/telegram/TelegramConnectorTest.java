@@ -59,7 +59,8 @@ class TelegramConnectorTest {
                 mapper,
                 rateLimitGuard,
                 fileService,
-                eventSink
+                eventSink,
+                "./tdlib-sessions"
         );
         account = new ConnectorAccountContext(10L, 1L, ProviderType.TELEGRAM, "+79990000000", null, null, null);
 

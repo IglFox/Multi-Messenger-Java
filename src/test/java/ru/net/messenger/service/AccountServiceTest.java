@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -12,6 +11,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
+import ru.net.messenger.connector.ConnectorCapabilities;
 import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.connector.MessengerConnector;
 import ru.net.messenger.domain.ConnectedAccount;
@@ -44,8 +44,6 @@ class AccountServiceTest {
     @Mock TransactionTemplate transactionTemplate;
     @Mock MessengerConnector connector;
 
-    @TempDir Path sessionsDir;
-
     private AccountService accountService;
     private User user;
 
@@ -59,8 +57,7 @@ class AccountServiceTest {
                 cryptoService,
                 new ObjectMapper(),
                 connectorRegistry,
-                transactionTemplate,
-                sessionsDir.toString()
+                transactionTemplate
         );
         user = new User("alice", "alice@example.com", "hash");
         ReflectionTestUtils.setField(user, "id", 1L);
@@ -77,7 +74,7 @@ class AccountServiceTest {
     @Test
     void connectAccount_mattermost_encryptsCredentialsWithUserAadAndStartsSession() {
         when(connectorRegistry.getRequired(ProviderType.MATTERMOST)).thenReturn(connector);
-        when(connector.requiresSessionDir()).thenReturn(false);
+        when(connector.capabilities()).thenReturn(ConnectorCapabilities.pollingDefault());
         when(connector.initialStatus()).thenReturn(AccountStatus.ACTIVE);
         when(cryptoService.encrypt(anyString(), eq("user:1:MATTERMOST"))).thenReturn("v1:cipher");
         when(accountRepository.existsByUserIdAndProviderAndAccountIdentifier(1L, ProviderType.MATTERMOST, "mm-user"))
@@ -105,7 +102,8 @@ class AccountServiceTest {
     @Test
     void connectAccount_telegram_setsSessionPathWithoutEncryptingCredentials() {
         when(connectorRegistry.getRequired(ProviderType.TELEGRAM)).thenReturn(connector);
-        when(connector.requiresSessionDir()).thenReturn(true);
+        when(connector.capabilities()).thenReturn(new ConnectorCapabilities(true, false, false, true));
+        when(connector.prepareSessionPath(1L, 8L)).thenReturn(Path.of("user-1", "acc-8").toString());
         when(connector.initialStatus()).thenReturn(AccountStatus.PENDING);
         when(accountRepository.existsByUserIdAndProviderAndAccountIdentifier(1L, ProviderType.TELEGRAM, "+79990001122"))
                 .thenReturn(false);
@@ -146,7 +144,7 @@ class AccountServiceTest {
     @Test
     void connectAccount_startSessionFails_rollsBackSavedAccount() {
         when(connectorRegistry.getRequired(ProviderType.MATTERMOST)).thenReturn(connector);
-        when(connector.requiresSessionDir()).thenReturn(false);
+        when(connector.capabilities()).thenReturn(ConnectorCapabilities.pollingDefault());
         when(connector.initialStatus()).thenReturn(AccountStatus.ACTIVE);
         when(userRepository.findById(1L)).thenReturn(Optional.of(user));
         when(accountRepository.save(any(ConnectedAccount.class))).thenAnswer(inv -> {

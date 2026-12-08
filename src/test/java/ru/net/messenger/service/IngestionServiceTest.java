@@ -9,6 +9,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.connector.event.ConnectorEvent;
 import ru.net.messenger.connector.model.ExternalMessageDto;
 import ru.net.messenger.connector.model.IngestionSource;
@@ -45,6 +46,7 @@ class IngestionServiceTest {
     @Mock ConnectedAccountRepository accountRepository;
     @Mock FileService fileService;
     @Mock RealtimeEventService realtimeEventService;
+    @Mock ConnectorRegistry connectorRegistry;
     @Mock TransactionTemplate transactionTemplate;
 
     @InjectMocks IngestionService ingestionService;
