@@ -1,0 +1,96 @@
+@startuml
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam roundCorner 10
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 12
+
+skinparam actor {
+  BorderColor #1E293B
+  BackgroundColor #F1F5F9
+  FontSize 13
+  FontStyle bold
+}
+
+skinparam usecase {
+  BackgroundColor #FFFFFF
+  ArrowColor #334155
+  ArrowThickness 1.2
+}
+
+title Диаграмма вариантов использования (основные функции)
+left to right direction
+
+actor "Пользователь" as User #EDF2F7;line:1E293B
+
+rectangle "Мультимессенджер-агрегатор" #FFFFFF;line:2563EB;line.bold {
+
+  package "1. Аутентификация и управление аккаунтом" #EFF6FF {
+    usecase "Зарегистрироваться\nв системе" as UC1 #FFFFFF;line:2563EB
+    usecase "Пройти валидацию\nучетных данных" as UC1_inc #FFFFFF;line:2563EB
+    
+    usecase "Войти в систему" as UC2 #FFFFFF;line:2563EB
+    usecase "Проверить токен\nи права доступа" as UC2_inc #FFFFFF;line:2563EB
+    usecase "Восстановить пароль\nпо email" as UC2_ext #FFFFFF;line:2563EB
+  }
+
+  package "2. Подключение внешних мессенджеров" #F0FDF4 {
+    usecase "Подключить мессенджер\n(Telegram / Discord)" as UC3 #FFFFFF;line:16A34A
+    usecase "Валидировать API-токен\nбота коннектором" as UC3_inc #FFFFFF;line:16A34A
+    
+    usecase "Отключить аккаунт\nмессенджера" as UC4 #FFFFFF;line:16A34A
+    usecase "Отозвать активную\nсессию бота" as UC4_ext #FFFFFF;line:16A34A
+  }
+
+  package "3. Работа с чатами и контактами" #FAF5FF {
+    usecase "Просмотреть единый\nсписок чатов" as UC5 #FFFFFF;line:9333EA
+    usecase "Фильтровать чаты\nпо мессенджеру" as UC5_ext #FFFFFF;line:9333EA
+    
+    usecase "Загрузить историю\nсообщений чата" as UC6 #FFFFFF;line:9333EA
+    usecase "Подгрузить историю\nиз БД (пагинация)" as UC6_inc #FFFFFF;line:9333EA
+    
+    usecase "Выполнить поиск\nпо всем чатам" as UC7 #FFFFFF;line:9333EA
+    usecase "Применить фильтры\nпоиска" as UC7_ext #FFFFFF;line:9333EA
+  }
+
+  package "4. Обмен сообщениями" #FFFBEB {
+    usecase "Отправить\nсообщение" as UC8 #FFFFFF;line:D97706
+    usecase "Прикрепить файл\nили медиа" as UC8_ext1 #FFFFFF;line:D97706
+    usecase "Ответить с цитированием" as UC8_ext2 #FFFFFF;line:D97706
+
+    usecase "Переслать между\nмессенджерами" as UC9 #FFFFFF;line:D97706
+    usecase "Адаптировать формат\nконнектором" as UC9_inc #FFFFFF;line:D97706
+    
+    usecase "Удалить\nсообщение" as UC10 #FFFFFF;line:D97706
+  }
+}
+
+' Связи пользователя только с первичными прецедентами
+User --> UC1
+User --> UC2
+User --> UC3
+User --> UC4
+User --> UC5
+User --> UC6
+User --> UC7
+User --> UC8
+User --> UC9
+User --> UC10
+
+' Отношения <<include>> (от базового к обязательному функционалу)
+UC1 ..> UC1_inc : <<include>>
+UC2 ..> UC2_inc : <<include>>
+UC3 ..> UC3_inc : <<include>>
+UC6 ..> UC6_inc : <<include>>
+UC9 .up.> UC8 : <<include>>
+UC9 ..> UC9_inc : <<include>>
+
+' Отношения <<extend>> (от расширяющего к базовому)
+UC2 <.. UC2_ext : <<extend>>
+UC4 <.. UC4_ext : <<extend>>
+UC5 <.. UC5_ext : <<extend>>
+UC7 <.. UC7_ext : <<extend>>
+UC8 <.. UC8_ext1 : <<extend>>
+UC8 <.. UC8_ext2 : <<extend>>
+
+@enduml

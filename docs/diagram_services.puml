@@ -1,0 +1,58 @@
+@startuml
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam roundCorner 10
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 12
+
+skinparam actor {
+  BorderColor #1E293B
+  BackgroundColor #F1F5F9
+  FontSize 13
+  FontStyle bold
+}
+
+skinparam usecase {
+  BackgroundColor #FFFFFF
+  ArrowColor #334155
+  ArrowThickness 1.2
+}
+
+title Диаграмма вариантов использования (администрирование и внешние сервисы)
+left to right direction
+
+rectangle "5. Администрирование" as Sec5 #F0FDF4;line:16A34A;line.bold {
+  actor "Администратор" as Admin #F0FDF4;line:16A34A
+  
+  usecase "Управлять учетными\nзаписями пользователей" as UCA1 #FFFFFF;line:16A34A
+  usecase "Мониторить состояние\nконнекторов мессенджеров" as UCA2 #FFFFFF;line:16A34A
+  usecase "Управлять конфигурацией\nинтеграций и токенов" as UCA3 #FFFFFF;line:16A34A
+  usecase "Просматривать системные\nлоги и метрики" as UCA4 #FFFFFF;line:16A34A
+  
+  Admin --> UCA1
+  Admin --> UCA2
+  Admin --> UCA3
+  Admin --> UCA4
+}
+
+rectangle "6. Внешние сервисы" as Sec6 #EFF6FF;line:2563EB;line.bold {
+  actor "Внешний API\nTelegram (Bot API)" as TG #EFF6FF;line:2563EB
+  actor "Внешний API\nDiscord (JDA)" as Discord #EFF6FF;line:2563EB
+  actor "Хранилище\nфайлов / S3" as Storage #FFFBEB;line:D97706
+  
+  usecase "Передавать входящие\nсообщения (Long Polling)" as UCE1 #FFFFFF;line:2563EB
+  usecase "Принимать исходящие\nсообщения для доставки" as UCE2 #FFFFFF;line:2563EB
+  usecase "Передавать входящие\nсобытия каналов (WebSocket)" as UCE3 #FFFFFF;line:2563EB
+  usecase "Принимать исходящие\nсообщения серверов Discord" as UCE4 #FFFFFF;line:2563EB
+  usecase "Сохранять и отдавать\nмедиавложения (файлы)" as UCE5 #FFFFFF;line:D97706
+
+  TG --> UCE1
+  TG --> UCE2
+  Discord --> UCE3
+  Discord --> UCE4
+  Storage --> UCE5
+}
+
+Sec5 -[hidden]down-> Sec6
+
+@enduml
