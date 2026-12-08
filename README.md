@@ -29,7 +29,7 @@
 | **Backend** | Java 21 LTS (Virtual Threads), Spring Boot 3.4.3, Spring MVC, Spring Security (JWT + AES-256-GCM), Spring Data JPA (Hibernate), WebSocket (STOMP) |
 | **Интеграции** | `tdlight-java` (официальный TDLib для личных аккаунтов Telegram), `Mattermost REST API v4 + WebSocket` (через `java.net.http.HttpClient` / WebSocket), `spring-boot-starter-mail` + Eclipse Angus Mail (`jakarta.mail` для IMAP/SMTP) |
 | **База данных** | PostgreSQL 16 (Docker Compose), Flyway |
-| **Frontend** | React, Vite, JavaScript (JSX), Tailwind CSS v4, `shadcn/ui` (Radix UI), `@stomp/stompjs`, `lucide-react` |
+| **Frontend** | React 19, Vite, JavaScript (JSX), Tailwind CSS v4, `shadcn/ui` (Radix UI), `stomp.js` (STOMP over WebSocket), `lucide-react` |
 | **Сборка и VSC** | Maven (`mvn`), Git |
 
 ---
@@ -79,10 +79,10 @@ Multi-Messenger-Java/
 │   │   │   └── enums/             # Перечисления (ProviderType, AccountStatus, ChatType, MessageDirection, PresenceStatus)
 │   │   ├── repo/                  # Spring Data JPA репозитории
 │   │   ├── dto/                   # DTO для REST с валидацией
-│   │   ├── service/               # UserService, AuthService, AccountService, ChatService, MessageService, FileService, CryptoService, RealtimeEventService
+│   │   ├── service/               # AuthService, UserService, AccountService, ChatService, MessageService, IngestionService, HistorySyncService, FileService, CryptoService, SelfPresenceService, RealtimeEventService
 │   │   ├── web/                   # Health, Auth, User, Account, Chat, Message, File контроллеры
-│   │   └── connector/             # MessengerConnector, AbstractMessengerConnector, ConnectorRegistry, ConnectorNetworkGuard, ConnectorStartupListener, IncomingMessageEvent
-│   │       ├── telegram/          # TelegramConnector, TelegramSessionManager, TelegramMapper
+│   │   └── connector/             # MessengerConnector, ConnectorRegistry, ConnectorCapabilities, ConnectorNetworkGuard, ConnectorStartupListener, capability/, event/, model/
+│   │       ├── telegram/          # TelegramConnector, TelegramSessionManager, TelegramMapper, TelegramRateLimitGuard
 │   │       ├── mattermost/        # MattermostConnector
 │   │       └── email/             # EmailConnector
 │   └── resources/
@@ -215,6 +215,8 @@ npm run dev
 | `POST` | `/api/accounts/{provider}/connect` | JSON-реквизиты провайдера (`phone` / `serverUrl`+`accessToken` / `email`+IMAP/SMTP) | `201 AccountDto` |
 | `POST` | `/api/accounts/{id}/auth-step` | `{step, value}` (`code` / `password` для Telegram) | `200 AccountDto` |
 | `POST` | `/api/accounts/{id}/sync` | — | `200` |
+| `POST` | `/api/accounts/presence` | `{status}` (`ACTIVE`/`IDLE`/`OFFLINE`) | `204` |
+| `PUT` | `/api/accounts/{id}/presence` | `{status, manual?}` | `200 AccountDto` |
 | `DELETE` | `/api/accounts/{id}` | — | `204` |
 
 ### Чаты и треды
@@ -225,6 +227,7 @@ npm run dev
 | `GET` | `/api/chats/{id}` | — | `200 ChatDto` |
 | `GET` | `/api/chats/{id}/avatar` | — | `200 binary` |
 | `POST` | `/api/chats/{id}/history/load?limit=` | — | `200 HistoryLoadResponse` |
+| `POST` | `/api/chats/{id}/read` | `{lastReadExternalMessageId?}` | `204` |
 
 ### Сообщения, пересылка и поиск
 
@@ -233,6 +236,8 @@ npm run dev
 | `GET` | `/api/chats/{id}/messages?before=&limit=` | — | `200 [MessageDto]` |
 | `POST` | `/api/chats/{id}/messages` | `{body, subject?, replyToMessageId?}` | `201 MessageDto` |
 | `POST` | `/api/messages/{id}/forward` | `{targetChatId}` | `201 MessageDto` |
+| `PATCH` | `/api/messages/{id}` | `{body}` | `200 MessageDto` |
+| `DELETE` | `/api/messages/{id}?forEveryone=` | — | `204` |
 | `GET` | `/api/messages/search?q=` | — | `200 [MessageDto]` |
 
 ### Сервис и пользователи
@@ -271,9 +276,10 @@ Endpoint: `/ws`. Авторизация — заголовок `Authorization: B
 
 | Направление | Destination | Payload |
 |---|---|---|
-| `S → C` | `/user/queue/messages` | `MessageDto` (новое входящее или исходящее сообщение) |
-| `S → C` | `/user/queue/accounts` | `{accountId, provider, status}` (изменение статуса сессии Telegram) |
-| `S → C` | `/user/queue/presence` | `{chatId, presenceStatus, lastSeenAt}` (обновление статуса присутствия) |
+| `S → C` | `/user/queue/messages` | `MessageDto` (новое, отредактированное или удалённое сообщение) |
+| `S → C` | `/user/queue/accounts` | `{accountId, provider, status, rateLimitUntil?, selfPresenceStatus?, ...}` (статус сессии, rate-limit, self-presence) |
+| `S → C` | `/user/queue/presence` | `{chatId, presenceStatus, lastSeenAt}` (обновление статуса присутствия собеседника) |
+| `S → C` | `/user/queue/chats` | `{chatId, lastReadOutboxExternalId, lastReadInboxExternalId, unreadCount}` (статусы прочтения и непрочитанные) |
 
 ---
 
@@ -282,10 +288,10 @@ Endpoint: `/ws`. Авторизация — заголовок `Authorization: B
 | Таблица | Назначение | Основные поля и связи |
 |---|---|---|
 | `users` | Пользователи системы | `id`, `username`, `email`, `password_hash`, `created_at` |
-| `connected_accounts` | Подключённые внешние аккаунты | `id`, `user_id` → `users`, `provider` (`TELEGRAM`/`MATTERMOST`/`EMAIL`), `account_identifier`, `encrypted_credentials`, `session_path`, `status`, `created_at` |
-| `chats` | Чаты и почтовые треды | `id`, `connected_account_id` → `connected_accounts`, `external_chat_id`, `type` (`PRIVATE`/`GROUP`/`EMAIL_THREAD`), `title`, `avatar_path`, `presence_status`, `last_seen_at`, `last_message_at` |
+| `connected_accounts` | Подключённые внешние аккаунты | `id`, `user_id` → `users`, `provider` (`TELEGRAM`/`MATTERMOST`/`EMAIL`), `account_identifier`, `encrypted_credentials`, `session_path`, `status`, `rate_limit_until`, `rate_limit_reason`, `self_presence_status`, `self_presence_manual`, `created_at` |
+| `chats` | Чаты и почтовые треды | `id`, `connected_account_id` → `connected_accounts`, `external_chat_id`, `type` (`PRIVATE`/`GROUP`/`EMAIL_THREAD`), `title`, `avatar_path`, `presence_status`, `last_seen_at`, `last_message_at`, `history_sync_cursor`, `history_fully_synced`, `last_synced_at`, `last_read_outbox_external_id`, `last_read_inbox_external_id`, `unread_count` |
 | `chat_members` | Участники чатов / собеседники | `id`, `chat_id` → `chats`, `external_user_id`, `display_name`, `contact_handle` (username / email), `avatar_path` |
-| `messages` | Сообщения и письма | `id`, `chat_id` → `chats`, `sender_member_id` → `chat_members`, `external_message_id`, `reply_to_external_id`, `thread_root_external_id`, `reply_preview`, `subject`, `body`, `direction` (`INCOMING`/`OUTGOING`), `sent_at` |
+| `messages` | Сообщения и письма | `id`, `chat_id` → `chats`, `sender_member_id` → `chat_members`, `external_message_id`, `reply_to_external_id`, `thread_root_external_id`, `reply_preview`, `subject`, `body`, `direction` (`INCOMING`/`OUTGOING`), `sent_at`, `edited_at`, `deleted_at` |
 | `attachments` | Вложения к сообщениям | `id`, `message_id` → `messages`, `file_name`, `mime_type`, `file_size`, `storage_path` |
 
 ---
@@ -315,7 +321,7 @@ Endpoint: `/ws`. Авторизация — заголовок `Authorization: B
 |---|---|
 | Определение области применения | Раздел «О проекте» и введение отчёта |
 | Бизнес-сущности и use cases (≥ 7 БП) | `UC-1`…`UC-12` ([docs/use-cases.md](docs/use-cases.md)), диаграммы в `docs/` |
-| Схема БД (≥ 5 таблиц) | 6 таблиц, миграции Flyway `V1`–`V5` (`src/main/resources/db/migration/V1__init.sql` … `V5__avatars_and_presence.sql`) |
+| Схема БД (≥ 5 таблиц) | 6 таблиц, миграции Flyway `V1`–`V8` (`src/main/resources/db/migration/V1__init.sql` … `V8__message_lifecycle_and_read_state.sql`) |
 | Веб-интерфейс | `frontend/` (React + Vite + Tailwind CSS) |
 | Описание HTTP-методов (JSON) | Раздел «HTTP API» |
 | Серверная часть на Java (Spring + ORM) | Корень проекта (`pom.xml`, `src/main/java/...`), Spring Boot + JPA |

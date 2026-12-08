@@ -50,3 +50,6 @@ frontend/dist/
 ### audit ###
 docs/reports/*_DRIFT_REPORT.md
 docs/reports/consolidated_review_report.md
+
+### local tools ###
+tools/
