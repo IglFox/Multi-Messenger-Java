@@ -99,6 +99,8 @@ export const api = {
     if (before) params.set('before', before);
     return request(`/api/chats/${chatId}/messages?${params.toString()}`);
   },
+  loadChatHistory: (chatId, limit = 50) =>
+    request(`/api/chats/${chatId}/history/load?limit=${limit}`, { method: 'POST' }),
   sendMessage: (chatId, payload) => request(`/api/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
   uploadFile: (messageId, file) => {
     const formData = new FormData();

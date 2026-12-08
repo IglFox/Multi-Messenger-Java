@@ -43,6 +43,8 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [autoLoadBlocked, setAutoLoadBlocked] = useState(false);
+  const [rateLimitTick, setRateLimitTick] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState(null);
   const [draftBody, setDraftBody] = useState('');
@@ -202,8 +204,23 @@ export default function App() {
     const stomp = createStompClient(auth.token, {
       onConnectChange: setWsConnected,
       onAuthError: handleLogout,
-      onAccountStatus: () => {
+      onAccountStatus: (evt) => {
         if (epoch !== sessionEpochRef.current) return;
+        if (evt?.accountId) {
+          setAccounts((prev) =>
+            prev.map((acc) =>
+              acc.id === evt.accountId
+                ? {
+                    ...acc,
+                    status: evt.status ?? acc.status,
+                    rateLimitUntil: evt.rateLimitUntil !== undefined ? evt.rateLimitUntil : acc.rateLimitUntil,
+                    rateLimitReason: evt.rateLimitReason !== undefined ? evt.rateLimitReason : acc.rateLimitReason,
+                  }
+                : acc
+            )
+          );
+          return;
+        }
         api.listAccounts().then((list) => {
           if (epoch === sessionEpochRef.current) setAccounts(list);
         }).catch(() => {});
@@ -267,6 +284,7 @@ export default function App() {
     setThreadDraftAttachments([]);
     setThreadSendError('');
     setDraftSubject('');
+    setAutoLoadBlocked(false);
     if (!selectedChat) {
       setMessages([]);
       setHasMoreMessages(false);
@@ -277,7 +295,7 @@ export default function App() {
       .then((list) => {
         if (!cancelled) {
           setMessages([...list].reverse());
-          setHasMoreMessages(list.length === 50);
+          setHasMoreMessages(list.length === 50 || !selectedChat.historyFullySynced);
         }
       })
       .catch((err) => {
@@ -291,23 +309,87 @@ export default function App() {
   }, [selectedChat?.id]);
 
   async function handleLoadOlder() {
-    if (!selectedChat || isLoadingMore || messages.length === 0) return;
-    const oldest = messages[0];
-    if (!oldest?.sentAt) return;
+    if (!selectedChat || isLoadingMore) return;
+    const targetChatId = selectedChat.id;
+    const targetFullySynced = Boolean(selectedChat.historyFullySynced);
+    const acc = accounts.find((a) => a.id === selectedChat.accountId);
+    if (acc?.rateLimitUntil && new Date(acc.rateLimitUntil) > new Date()) {
+      return;
+    }
     setIsLoadingMore(true);
     try {
-      const older = await api.getMessages(selectedChat.id, 50, oldest.sentAt);
-      const reversed = [...older].reverse();
-      setMessages((prev) => {
-        const existingIds = new Set(prev.map((m) => m.id));
-        const uniqueOlder = reversed.filter((m) => !existingIds.has(m.id));
-        return [...uniqueOlder, ...prev];
-      });
-      setHasMoreMessages(older.length === 50);
+      const oldest = messages[0];
+      if (oldest?.sentAt) {
+        const olderLocal = await api.getMessages(targetChatId, 50, oldest.sentAt);
+        if (selectedChatIdRef.current !== targetChatId) return;
+        if (olderLocal.length > 0) {
+          const reversed = [...olderLocal].reverse();
+          setMessages((prev) => {
+            const existingIds = new Set(prev.map((m) => m.id));
+            const uniqueOlder = reversed.filter((m) => !existingIds.has(m.id));
+            return [...uniqueOlder, ...prev];
+          });
+          setHasMoreMessages(olderLocal.length === 50 || !targetFullySynced);
+          return;
+        }
+      }
+
+      if (targetFullySynced) {
+        setHasMoreMessages(false);
+        return;
+      }
+
+      const res = await api.loadChatHistory(targetChatId, 50);
+      if (selectedChatIdRef.current !== targetChatId) return;
+      if (res.status === 'RATE_LIMITED') {
+        setAccounts((prev) =>
+          prev.map((a) =>
+            a.id === selectedChat.accountId
+              ? { ...a, rateLimitUntil: res.rateLimitUntil }
+              : a
+          )
+        );
+        return;
+      }
+      if (res.status === 'ALREADY_SYNCED') {
+        setSelectedChat((prev) => (prev?.id === targetChatId ? { ...prev, historyFullySynced: true } : prev));
+        setAllChats((prev) => prev.map((c) => (c.id === targetChatId ? { ...c, historyFullySynced: true } : c)));
+        setHasMoreMessages(false);
+        return;
+      }
+      if (res.status === 'IN_PROGRESS') {
+        setAutoLoadBlocked(true);
+        return;
+      }
+
+      if (res.messages?.length > 0) {
+        const sortedOlder = [...res.messages].sort((a, b) => new Date(a.sentAt) - new Date(b.sentAt));
+        setMessages((prev) => {
+          const existingIds = new Set(prev.map((m) => m.id));
+          const uniqueOlder = sortedOlder.filter((m) => !existingIds.has(m.id));
+          return [...uniqueOlder, ...prev];
+        });
+      }
+
+      if (res.loadedCount === 0 && res.hasMore) {
+        setAutoLoadBlocked(true);
+      } else {
+        setAutoLoadBlocked(false);
+      }
+
+      if (!res.hasMore) {
+        setSelectedChat((prev) => (prev?.id === targetChatId ? { ...prev, historyFullySynced: true } : prev));
+        setAllChats((prev) => prev.map((c) => (c.id === targetChatId ? { ...c, historyFullySynced: true } : c)));
+      }
+      setHasMoreMessages(Boolean(res.hasMore));
     } catch (err) {
-      handleApiError(err);
+      if (selectedChatIdRef.current === targetChatId) {
+        handleApiError(err);
+      }
     } finally {
-      setIsLoadingMore(false);
+      if (selectedChatIdRef.current === targetChatId) {
+        setIsLoadingMore(false);
+      }
     }
   }
 
@@ -453,6 +535,19 @@ export default function App() {
   const selectedChatAccount = selectedChat
     ? accounts.find((a) => a.id === selectedChat.accountId) || null
     : null;
+  const rawRateLimitUntil = selectedChatAccount?.rateLimitUntil || null;
+  const activeRateLimitUntil =
+    rawRateLimitUntil && new Date(rawRateLimitUntil).getTime() > Date.now()
+      ? rawRateLimitUntil
+      : null;
+
+  useEffect(() => {
+    if (!activeRateLimitUntil) return;
+    const ms = new Date(activeRateLimitUntil).getTime() - Date.now() + 250;
+    if (ms <= 0) return;
+    const id = setTimeout(() => setRateLimitTick((t) => t + 1), ms);
+    return () => clearTimeout(id);
+  }, [activeRateLimitUntil, rateLimitTick]);
   const selectedPresenceLabel = selectedChat
     ? formatPresenceLabel(selectedChat.presenceStatus, selectedChat.lastSeenAt)
     : null;
@@ -614,11 +709,29 @@ export default function App() {
                   </div>
                 </header>
 
+                {activeRateLimitUntil && (
+                  <div className="px-4 py-1.5 bg-amber-500/15 border-b border-amber-400/25 text-xs text-amber-200 flex items-center justify-between gap-2">
+                    <span>
+                      Ограничение запросов провайдера {selectedChat.provider}: подгрузка истории на паузе до{' '}
+                      <strong className="tabular-nums">
+                        {new Date(activeRateLimitUntil).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                        })}
+                      </strong>
+                    </span>
+                  </div>
+                )}
+
                 <MessageList
                   chatId={selectedChat.id}
                   messages={messages}
                   hasMore={hasMoreMessages}
                   isLoadingMore={isLoadingMore}
+                  historyFullySynced={Boolean(selectedChat.historyFullySynced)}
+                  rateLimitUntil={activeRateLimitUntil}
+                  autoLoadBlocked={autoLoadBlocked}
                   onLoadMore={handleLoadOlder}
                   chatTitle={selectedChat.title}
                   chatType={selectedChat.type}

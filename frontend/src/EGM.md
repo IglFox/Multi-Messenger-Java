@@ -5,7 +5,7 @@ React 19 single-page application for the Multi-Messenger unified inbox (Telegram
 
 ## Interface
 - `[main.jsx]` — Mounts `[App.jsx:App]` wrapped in `[ErrorBoundary.jsx:ErrorBoundary]` inside React `StrictMode` on `#root` and imports `./index.css`.
-- `[App.jsx:App]` — Root application shell managing auth state, theme, accounts, chats, active chat messages, draft/thread composers, search results, modals, and STOMP subscription lifecycle.
+- `[App.jsx:App]` — Root application shell managing auth state, theme, accounts, `AccountRail` filtering (`selectedAccountId`), chats, `unreadChatIds`, active chat messages and history pagination (`hasMoreMessages`, `isLoadingMore`, `handleLoadOlder`), draft/thread composers, dual-tab inspector state (`inspectorOpen`, `inspectorTab`), search results, modals, and STOMP subscription lifecycle.
 - `[api.js:getSavedAuth]`, `[api.js:saveAuth]`, `[api.js:clearAuth]` — JWT (`mm_jwt`) and user (`mm_user`) persistence helpers in `localStorage`.
 - `[api.js:getFileDownloadUrl]`, `[api.js:api]` — REST client covering auth (`/api/auth/*`), accounts (`/api/accounts/*`), chats (`/api/chats/*`), messages (`/api/messages/*`), and file/avatar upload & download (`/api/files/*`, `api.downloadFile(idOrUrl, fileName)`).
 - `[stomp.js:createStompClient]` — Configures and activates a `@stomp/stompjs` `Client` on `/ws` with Bearer auth, subscribing to `/user/queue/messages`, `/user/queue/accounts`, and `/user/queue/presence`.
@@ -15,7 +15,7 @@ React 19 single-page application for the Multi-Messenger unified inbox (Telegram
 
 ## Invariants
 - `[api.js:api]` attaches `Authorization: Bearer <mm_jwt>` from `localStorage` on every request when present, and skips setting `Content-Type: application/json` when `options.body` is a `FormData` instance.
-- `[App.jsx:App]` forces logout (`handleLogout`) on any `401` API response or STOMP error (`onStompError`), clearing `mm_jwt` and `mm_user` and resetting all in-memory chat/message state.
+- `[App.jsx:App]` forces logout (`handleLogout`) on any `401` API response or STOMP auth error (`onStompError` matching `/401|unauth|jwt|expired|denied/i` in `[stomp.js:createStompClient]`), clearing `mm_jwt` and `mm_user` and resetting all in-memory chat/message state.
 - `[App.jsx:App]` reverses messages returned by `[api.js:api.getMessages]` (`[...list].reverse()`) so they render chronologically oldest-to-newest, and deduplicates incoming STOMP/sent messages by `id`.
 - `[App.jsx:App]` keeps `selectedChatIdRef` synchronized with `selectedChat?.id` so STOMP callbacks only append incoming messages to the currently active chat.
 - `[stomp.js:createStompClient]` uses `wss:` when `window.location.protocol === 'https:'` and `ws:` otherwise, with `reconnectDelay: 5000`.

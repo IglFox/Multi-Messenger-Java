@@ -4,7 +4,7 @@
 Implements the `ProviderType.EMAIL` connector using Jakarta Mail (`IMAPS` for inbound sync and `SMTP`/`SMTPS` for outbound messages and attachments).
 
 ## Interface
-- `[EmailConnector.java:EmailConnector]` - `ProviderType.EMAIL` connector (`verifyConnection`, `syncChats`, `fetchMessages`, `sendMessage`, `sendAttachment`, `EmailCredentials` record)
+- `[EmailConnector.java:EmailConnector]` - `ProviderType.EMAIL` connector (`provider`, `verifyConnection`, `syncChats`, `fetchMessages`, `fetchMessagesForChats`, `sendMessage`, `sendAttachment`, `EmailCredentials` record)
 
 ## Invariants
 - `[EmailConnector.java:EmailConnector]` - Calls `ConnectorNetworkGuard.validateHostAndPort` before every `connectImap` and `createSmtpSession` invocation (SSRF protection)

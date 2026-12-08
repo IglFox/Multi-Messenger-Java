@@ -5,11 +5,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import ru.net.messenger.domain.ConnectedAccount;
-import ru.net.messenger.domain.User;
-import ru.net.messenger.domain.enums.AccountStatus;
+import ru.net.messenger.connector.model.ConnectorAccountContext;
 import ru.net.messenger.domain.enums.ProviderType;
-import ru.net.messenger.repo.ConnectedAccountRepository;
 
 import java.util.List;
 import java.util.Optional;
@@ -22,7 +19,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class ConnectorStartupListenerTest {
 
-    @Mock ConnectedAccountRepository accountRepository;
+    @Mock ActiveAccountProvider activeAccountProvider;
     @Mock ConnectorRegistry connectorRegistry;
     @Mock MessengerConnector telegramConnector;
     @Mock MessengerConnector mattermostConnector;
@@ -31,11 +28,10 @@ class ConnectorStartupListenerTest {
 
     @Test
     void onApplicationReady_restoresActiveAccountsAndIsolatesFailures() throws Exception {
-        User user = new User("alice", "alice@example.com", "hash");
-        ConnectedAccount tg = new ConnectedAccount(user, ProviderType.TELEGRAM, "+7999");
-        ConnectedAccount mm = new ConnectedAccount(user, ProviderType.MATTERMOST, "mm");
+        ConnectorAccountContext tg = new ConnectorAccountContext(1L, 10L, ProviderType.TELEGRAM, "+7999", null, "./tdlib-sessions/u10/acc1", null);
+        ConnectorAccountContext mm = new ConnectorAccountContext(2L, 10L, ProviderType.MATTERMOST, "mm", "enc", null, null);
 
-        when(accountRepository.findAllByStatus(AccountStatus.ACTIVE)).thenReturn(List.of(tg, mm));
+        when(activeAccountProvider.findActiveAccounts()).thenReturn(List.of(tg, mm));
         when(connectorRegistry.find(ProviderType.TELEGRAM)).thenReturn(Optional.of(telegramConnector));
         when(connectorRegistry.find(ProviderType.MATTERMOST)).thenReturn(Optional.of(mattermostConnector));
 

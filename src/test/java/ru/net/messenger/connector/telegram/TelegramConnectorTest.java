@@ -8,26 +8,23 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.server.ResponseStatusException;
-import ru.net.messenger.connector.MessengerConnector.ExternalChat;
-import ru.net.messenger.connector.MessengerConnector.ExternalMessage;
-import ru.net.messenger.domain.Chat;
-import ru.net.messenger.domain.ConnectedAccount;
-import ru.net.messenger.domain.User;
+import ru.net.messenger.connector.event.ConnectorEvent;
+import ru.net.messenger.connector.event.ConnectorEventSink;
+import ru.net.messenger.connector.model.ConnectorAccountContext;
+import ru.net.messenger.connector.model.ExternalChatDto;
+import ru.net.messenger.connector.model.ExternalMessageDto;
+import ru.net.messenger.connector.model.HistoryPageResult;
+import ru.net.messenger.connector.model.LoadHistoryCommand;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.MessageDirection;
 import ru.net.messenger.domain.enums.ProviderType;
-import ru.net.messenger.repo.ChatRepository;
 import ru.net.messenger.service.CryptoService;
 import ru.net.messenger.service.FileService;
 
+import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -45,38 +42,29 @@ class TelegramConnectorTest {
     @Mock TelegramSessionManager sessionManager;
     @Mock TelegramMapper mapper;
     @Mock FileService fileService;
-    @Mock ChatRepository chatRepository;
-    @Mock TransactionTemplate transactionTemplate;
-    @Mock ApplicationEventPublisher eventPublisher;
+    @Mock ConnectorEventSink eventSink;
     @Mock SimpleTelegramClient client;
 
+    private TelegramRateLimitGuard rateLimitGuard;
     private TelegramConnector connector;
-    private ConnectedAccount account;
+    private ConnectorAccountContext account;
 
     @BeforeEach
     void setup() {
+        rateLimitGuard = new TelegramRateLimitGuard(0L, 100L, eventSink);
         connector = new TelegramConnector(
                 cryptoService,
                 new ObjectMapper(),
                 sessionManager,
                 mapper,
+                rateLimitGuard,
                 fileService,
-                chatRepository,
-                transactionTemplate,
-                eventPublisher
+                eventSink
         );
-        User user = new User("tester", "tester@example.com", "hash");
-        ReflectionTestUtils.setField(user, "id", 1L);
-        account = new ConnectedAccount(user, ProviderType.TELEGRAM, "+79990000000");
-        ReflectionTestUtils.setField(account, "id", 10L);
+        account = new ConnectorAccountContext(10L, 1L, ProviderType.TELEGRAM, "+79990000000", null, null, null);
 
         lenient().when(sessionManager.getOrRestoreClient(eq(account), any())).thenReturn(client);
         lenient().when(sessionManager.getActiveClient(10L)).thenReturn(client);
-        lenient().doAnswer(inv -> {
-            Consumer<?> callback = inv.getArgument(0);
-            callback.accept(null);
-            return null;
-        }).when(transactionTemplate).executeWithoutResult(any());
     }
 
     @Test
@@ -92,7 +80,7 @@ class TelegramConnectorTest {
             throw new IllegalStateException("Telegram rate limit or timeout during avatar download");
         });
 
-        List<ExternalChat> chats = connector.syncChats(account);
+        List<ExternalChatDto> chats = connector.syncChats(account);
 
         assertEquals(3, chats.size());
         assertTrue(chats.stream().allMatch(c -> c.avatarPath() == null));
@@ -100,32 +88,29 @@ class TelegramConnectorTest {
         Thread.sleep(500);
 
         assertEquals(1, downloadCalls.get());
-        verifyNoInteractions(chatRepository);
     }
 
     @Test
-    void syncChats_uncachedAvatar_updatesChatInBackgroundWhenDownloaded() throws Exception {
+    void syncChats_uncachedAvatar_publishesChatUpsertedEventWhenDownloaded() throws Exception {
         stubChatsList(201L);
         when(mapper.copyCachedAvatar(any(), anyString(), eq(fileService))).thenReturn(null);
 
-        Chat savedChat = new Chat(account, "201", ChatType.PRIVATE, "Chat 201");
-        when(chatRepository.findByConnectedAccountIdAndExternalChatId(10L, "201"))
-                .thenReturn(Optional.of(savedChat));
-
-        CountDownLatch savedLatch = new CountDownLatch(1);
+        CountDownLatch publishedLatch = new CountDownLatch(1);
         when(mapper.downloadAvatar(eq(client), any(), eq("tg-chat-10-201"), eq(fileService)))
                 .thenReturn("avatars/tg-chat-10-201.jpg");
-        when(chatRepository.save(any(Chat.class))).thenAnswer(inv -> {
-            savedLatch.countDown();
-            return inv.getArgument(0);
-        });
+        doAnswer(inv -> {
+            if (inv.getArgument(0) instanceof ConnectorEvent.ChatUpsertedEvent ev
+                    && "avatars/tg-chat-10-201.jpg".equals(ev.chat().avatarPath())) {
+                publishedLatch.countDown();
+            }
+            return null;
+        }).when(eventSink).publish(any());
 
-        List<ExternalChat> chats = connector.syncChats(account);
+        List<ExternalChatDto> chats = connector.syncChats(account);
 
         assertEquals(1, chats.size());
         assertNull(chats.get(0).avatarPath());
-        assertTrue(savedLatch.await(3, TimeUnit.SECONDS));
-        assertEquals("avatars/tg-chat-10-201.jpg", savedChat.getAvatarPath());
+        assertTrue(publishedLatch.await(3, TimeUnit.SECONDS));
     }
 
     @Test
@@ -134,7 +119,7 @@ class TelegramConnectorTest {
         when(mapper.copyCachedAvatar(any(), eq("tg-chat-10-301"), eq(fileService)))
                 .thenReturn("avatars/tg-chat-10-301.jpg");
 
-        List<ExternalChat> chats = connector.syncChats(account);
+        List<ExternalChatDto> chats = connector.syncChats(account);
 
         assertEquals(1, chats.size());
         assertEquals("avatars/tg-chat-10-301.jpg", chats.get(0).avatarPath());
@@ -170,9 +155,8 @@ class TelegramConnectorTest {
     }
 
     @Test
-    void syncChats_ratePacing_enforcesDelayBetweenGetChatAndBackgroundAvatars() throws Exception {
-        List<Long> getChatTimes = Collections.synchronizedList(new ArrayList<>());
-        stubChatsListWithTiming(getChatTimes, 101L, 102L, 103L);
+    void syncChats_ratePacing_enforcesDelayBetweenBackgroundAvatars() throws Exception {
+        stubChatsListWithTiming(null, 101L, 102L, 103L);
         when(mapper.copyCachedAvatar(any(), anyString(), eq(fileService))).thenReturn(null);
 
         List<Long> avatarTimes = Collections.synchronizedList(new ArrayList<>());
@@ -190,16 +174,10 @@ class TelegramConnectorTest {
         verify(client, times(1)).send(any(TdApi.GetChats.class));
         verify(client, times(3)).send(any(TdApi.GetChat.class));
 
-        assertEquals(3, getChatTimes.size());
-        for (int i = 1; i < getChatTimes.size(); i++) {
-            long gapMs = TimeUnit.NANOSECONDS.toMillis(getChatTimes.get(i) - getChatTimes.get(i - 1));
-            assertTrue(gapMs >= 130, "Expected >=130ms between GetChat calls, got " + gapMs + "ms");
-        }
-
         assertEquals(3, avatarTimes.size());
         for (int i = 1; i < avatarTimes.size(); i++) {
             long gapMs = TimeUnit.NANOSECONDS.toMillis(avatarTimes.get(i) - avatarTimes.get(i - 1));
-            assertTrue(gapMs >= 300, "Expected >=300ms between background avatar downloads, got " + gapMs + "ms");
+            assertTrue(gapMs >= 80, "Expected >=80ms between background avatar downloads, got " + gapMs + "ms");
         }
     }
 
@@ -230,25 +208,110 @@ class TelegramConnectorTest {
     }
 
     @Test
-    void fetchMessagesForChats_enforcesDelayAndClampsLimit() {
-        List<Long> historyTimes = Collections.synchronizedList(new ArrayList<>());
+    void fetchMessagesForChats_usesOnlyLocalAndClampsLimit() {
         TdApi.Messages emptyMessages = new TdApi.Messages();
         emptyMessages.messages = new TdApi.Message[0];
 
         when(client.send(any(TdApi.GetChatHistory.class))).thenAnswer(inv -> {
             TdApi.GetChatHistory req = inv.getArgument(0);
             assertEquals(100, req.limit);
-            historyTimes.add(System.nanoTime());
+            assertTrue(req.onlyLocal);
             return CompletableFuture.completedFuture(emptyMessages);
         });
 
         connector.fetchMessagesForChats(account, List.of("101", "102", "103"), 500);
+        verify(client, times(3)).send(any(TdApi.GetChatHistory.class));
+    }
 
-        assertEquals(3, historyTimes.size());
-        for (int i = 1; i < historyTimes.size(); i++) {
-            long gapMs = TimeUnit.NANOSECONDS.toMillis(historyTimes.get(i) - historyTimes.get(i - 1));
-            assertTrue(gapMs >= 180, "Expected >=180ms between GetChatHistory calls, got " + gapMs + "ms");
-        }
+    @Test
+    void loadHistoryPage_onlyLocalHit_doesNotCallRemote() {
+        TdApi.Message m1 = new TdApi.Message();
+        m1.id = 500L;
+        m1.date = 1_700_000_000;
+        TdApi.Messages local = new TdApi.Messages();
+        local.messages = new TdApi.Message[]{m1};
+
+        when(client.send(any(TdApi.GetChatHistory.class))).thenReturn(CompletableFuture.completedFuture(local));
+        when(mapper.extractTdContent(m1)).thenReturn(new TelegramMapper.ExtractedTdContent("hi", null, null, null));
+        when(mapper.toExternalMessage(eq(client), eq(m1), any())).thenReturn(
+                new ExternalMessageDto("500", "u1", "User", null, "hi", MessageDirection.INCOMING,
+                        java.time.Instant.ofEpochSecond(1_700_000_000L))
+        );
+
+        HistoryPageResult page = connector.loadHistoryBefore(account, new LoadHistoryCommand("101", null, 50));
+
+        assertEquals(1, page.messages().size());
+        assertEquals("500", page.nextCursor());
+        assertFalse(page.fullySynced());
+        assertEquals(HistoryPageResult.Status.SUCCESS, page.status());
+        verify(client, times(1)).send(argThat((TdApi.GetChatHistory r) -> r.onlyLocal));
+        verify(client, never()).send(argThat((TdApi.GetChatHistory r) -> !r.onlyLocal));
+    }
+
+    @Test
+    void loadHistoryPage_onlyLocalMiss_callsRemoteOnceWithoutLoop() {
+        TdApi.Messages empty = new TdApi.Messages();
+        empty.messages = new TdApi.Message[0];
+
+        TdApi.Message remoteMsg = new TdApi.Message();
+        remoteMsg.id = 400L;
+        remoteMsg.date = 1_700_000_000;
+        TdApi.Messages remote = new TdApi.Messages();
+        remote.messages = new TdApi.Message[]{remoteMsg};
+
+        when(client.send(any(TdApi.GetChatHistory.class))).thenAnswer(inv -> {
+            TdApi.GetChatHistory req = inv.getArgument(0);
+            return CompletableFuture.completedFuture(req.onlyLocal ? empty : remote);
+        });
+        when(mapper.extractTdContent(remoteMsg)).thenReturn(new TelegramMapper.ExtractedTdContent("old", null, null, null));
+        when(mapper.toExternalMessage(eq(client), eq(remoteMsg), any())).thenReturn(
+                new ExternalMessageDto("400", "u1", "User", null, "old", MessageDirection.INCOMING,
+                        java.time.Instant.ofEpochSecond(1_700_000_000L))
+        );
+
+        HistoryPageResult page = connector.loadHistoryBefore(account, new LoadHistoryCommand("101", "500", 50));
+
+        assertEquals(1, page.messages().size());
+        assertEquals("400", page.nextCursor());
+        assertFalse(page.fullySynced());
+        verify(client, times(1)).send(argThat((TdApi.GetChatHistory r) -> r.onlyLocal && r.fromMessageId == 500L));
+        verify(client, times(1)).send(argThat((TdApi.GetChatHistory r) -> !r.onlyLocal && r.limit == 100));
+    }
+
+    @Test
+    void loadHistoryPage_remoteEmpty_setsFullySyncedTrue() {
+        TdApi.Messages empty = new TdApi.Messages();
+        empty.messages = new TdApi.Message[0];
+        when(client.send(any(TdApi.GetChatHistory.class))).thenReturn(CompletableFuture.completedFuture(empty));
+
+        HistoryPageResult page = connector.loadHistoryBefore(account, new LoadHistoryCommand("101", "400", 50));
+
+        assertTrue(page.messages().isEmpty());
+        assertTrue(page.fullySynced());
+        assertEquals(HistoryPageResult.Status.SUCCESS, page.status());
+    }
+
+    @Test
+    void loadHistoryPage_remote429_recordsRateLimitAndBlocksNextCall() {
+        TdApi.Messages empty = new TdApi.Messages();
+        empty.messages = new TdApi.Message[0];
+
+        when(client.send(any(TdApi.GetChatHistory.class))).thenAnswer(inv -> {
+            TdApi.GetChatHistory req = inv.getArgument(0);
+            if (req.onlyLocal) {
+                return CompletableFuture.completedFuture(empty);
+            }
+            return CompletableFuture.failedFuture(new RuntimeException("429 Too Many Requests: retry after 120"));
+        });
+
+        HistoryPageResult first = connector.loadHistoryBefore(account, new LoadHistoryCommand("101", "400", 50));
+        assertEquals(HistoryPageResult.Status.RATE_LIMITED, first.status());
+        assertNotNull(first.rateLimitUntil());
+        assertFalse(first.fullySynced());
+
+        HistoryPageResult second = connector.loadHistoryBefore(account, new LoadHistoryCommand("101", "400", 50));
+        assertEquals(HistoryPageResult.Status.RATE_LIMITED, second.status());
+        verify(client, times(1)).send(argThat((TdApi.GetChatHistory r) -> !r.onlyLocal));
     }
 
     private void stubChatsList(long... chatIds) {

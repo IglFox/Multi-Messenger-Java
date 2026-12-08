@@ -8,8 +8,8 @@ Implements core business logic for user management, JWT authentication, AES-256-
 - `[UserService.java:UserService]` - User listing and creation (`findAll`, `create`)
 - `[CryptoService.java:CryptoService]` - AES-256-GCM encryption/decryption with AAD binding (`encrypt`, `decrypt`)
 - `[AccountService.java:AccountService]` - Unified connected account management via `ConnectorRegistry` (`listUserAccounts`, `connectAccount`, `submitAuthStep`, `deleteAccount`, `aadContext`)
-- `[ChatService.java:ChatService]` - Chat listing, ownership checks, provider chat/message sync, placeholder title healing, and background backfill (`listChats`, `getChat`, `syncAccountChats`, `getOwnedChat`, `healPlaceholderChatTitles`, `startBackgroundBackfill`)
-- `[MessageService.java:MessageService]` - Chat message history (with `before`/`limit` pagination), sending, forwarding, search, asynchronous `@Async("incomingEventExecutor")` incoming event persistence, and sync persistence (`getChatMessages`, `sendMessage`, `forwardMessage`, `search`, `onIncomingMessage`, `saveSyncedMessages`)
+- `[ChatService.java:ChatService]` - Chat listing, ownership checks, and provider chat/message sync (`listChats`, `getChat`, `syncAccountChats`, `getOwnedChat`), with internal placeholder title healing and background backfill helpers
+- `[MessageService.java:MessageService]` - Chat message history (with `before`/`limit` pagination), sending, forwarding, search, asynchronous `@Async("incomingEventExecutor")` incoming event persistence, and sync persistence (`getChatMessages`, `sendMessage`, `forwardMessage`, `search`, `onIncomingMessage`, `saveSyncedMessages`, `truncatePreview`)
 - `[FileService.java:FileService]` - Attachment upload, local ingestion, avatar storage, and authorized download (`upload`, `uploadWithTarget`, `deleteUploadedAttachment`, `storeLocalAttachment`, `saveAvatarBytes`, `copyAvatarFile`, `loadAvatarResource`, `loadOwnedFile`, `deleteFilesQuietly`, records `DownloadFile`, `UploadedAttachment`)
 - `[RealtimeEventService.java:RealtimeEventService]` - Sends STOMP user-queue notifications (`notifyNewMessage`, `notifyAccountStatus`, `notifyPresence`)
 
@@ -22,7 +22,7 @@ Implements core business logic for user management, JWT authentication, AES-256-
 - `[UserService.java:UserService.create]`, `[AccountService.java:AccountService.ensureNotConnected]` - Return `409 CONFLICT` on duplicate username/email or duplicate `(userId, provider, accountIdentifier)`
 
 ## Side Effects
-- `[AccountService.java:AccountService]`, `[ChatService.java:ChatService]`, `[MessageService.java:MessageService]`, `[UserService.java:UserService]` - Read/write JPA repositories (`users`, `connected_accounts`, `chats`, `chat_members`, `messages`, `attachments`)
+- `[AuthService.java:AuthService]`, `[AccountService.java:AccountService]`, `[ChatService.java:ChatService]`, `[FileService.java:FileService]`, `[MessageService.java:MessageService]`, `[UserService.java:UserService]` - Read/write JPA repositories (`users`, `connected_accounts`, `chats`, `chat_members`, `messages`, `attachments`)
 - `[AccountService.java:AccountService]` - Delegates provider connection/auth/disconnect through `ConnectorRegistry` and deletes TDLib session directories on account deletion
 - `[FileService.java:FileService]` - Writes, copies, and deletes files on local disk under `app.storage.uploads-dir`
 - `[RealtimeEventService.java:RealtimeEventService]` - Pushes messages to `/user/{userId}/queue/messages`, `/user/{userId}/queue/accounts`, and `/user/{userId}/queue/presence` via `SimpMessagingTemplate`

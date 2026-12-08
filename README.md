@@ -170,6 +170,7 @@ npm run dev
 | `GET` | `/api/chats?provider=&accountId=` | — | `200 [ChatDto]` |
 | `GET` | `/api/chats/{id}` | — | `200 ChatDto` |
 | `GET` | `/api/chats/{id}/avatar` | — | `200 binary` |
+| `POST` | `/api/chats/{id}/history/load?limit=` | — | `200 HistoryLoadResponse` |
 
 ### Сообщения, пересылка и поиск
 

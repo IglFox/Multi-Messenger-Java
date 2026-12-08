@@ -99,7 +99,7 @@ class AccountServiceTest {
         assertEquals(42L, dto.id());
         assertEquals("mm-user", dto.accountIdentifier());
         verify(cryptoService).encrypt(contains("pat-123"), eq("user:1:MATTERMOST"));
-        verify(connector).startSession(any(ConnectedAccount.class), anyMap());
+        verify(connector).startSession(any(ru.net.messenger.connector.model.ConnectorAccountContext.class), anyMap());
     }
 
     @Test

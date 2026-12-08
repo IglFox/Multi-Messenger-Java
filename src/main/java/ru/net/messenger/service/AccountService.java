@@ -105,7 +105,7 @@ public class AccountService {
         });
 
         try {
-            connector.startSession(saved, credentialsPayload);
+            connector.startSession(JpaActiveAccountProvider.toContext(saved), credentialsPayload);
         } catch (RuntimeException e) {
             try {
                 connector.disconnect(saved.getId());
@@ -120,11 +120,14 @@ public class AccountService {
     }
 
     public AccountDto submitAuthStep(Long userId, Long accountId, String step, String value) {
-        ConnectedAccount account = transactionTemplate.execute(tx ->
-                accountRepository.findByIdAndUserId(accountId, userId)
-                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found"))
-        );
-        connectorRegistry.getRequired(account.getProvider()).submitAuthStep(account, step, value);
+        ConnectedAccount account = transactionTemplate.execute(tx -> {
+            ConnectedAccount acc = accountRepository.findByIdAndUserId(accountId, userId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found"));
+            acc.getUser().getId();
+            return acc;
+        });
+        connectorRegistry.getRequired(account.getProvider())
+                .submitAuthStep(JpaActiveAccountProvider.toContext(account), step, value);
         return AccountDto.from(account);
     }
 

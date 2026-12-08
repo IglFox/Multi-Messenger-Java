@@ -5,7 +5,7 @@ import it.tdlight.jni.TdApi;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import ru.net.messenger.connector.MessengerConnector.ExternalMessage;
+import ru.net.messenger.connector.model.ExternalMessageDto;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.MessageDirection;
 import ru.net.messenger.domain.enums.PresenceStatus;
@@ -181,7 +181,7 @@ public class TelegramMapper {
         return null;
     }
 
-    public ExternalMessage toExternalMessage(SimpleTelegramClient client, TdApi.Message tdMsg, ExtractedTdContent extracted) {
+    public ExternalMessageDto toExternalMessage(SimpleTelegramClient client, TdApi.Message tdMsg, ExtractedTdContent extracted) {
         MessageDirection direction = tdMsg.isOutgoing ? MessageDirection.OUTGOING : MessageDirection.INCOMING;
         String senderExtId = extractSenderExternalId(tdMsg.senderId);
         String senderName = resolveSenderName(client, tdMsg.senderId);
@@ -189,7 +189,7 @@ public class TelegramMapper {
         if (tdMsg.replyTo instanceof TdApi.MessageReplyToMessage reply) {
             replyToExtId = String.valueOf(reply.messageId);
         }
-        return new ExternalMessage(
+        return new ExternalMessageDto(
                 String.valueOf(tdMsg.id),
                 senderExtId,
                 senderName,
@@ -247,7 +247,10 @@ public class TelegramMapper {
         Throwable current = error;
         while (current != null) {
             String msg = current.getMessage();
-            if (msg != null && (msg.contains("FLOOD_WAIT") || msg.contains("420"))) {
+            if (msg != null && (msg.contains("FLOOD_WAIT")
+                    || msg.contains("420")
+                    || msg.contains("429")
+                    || msg.contains("Too Many Requests"))) {
                 return true;
             }
             current = current.getCause();

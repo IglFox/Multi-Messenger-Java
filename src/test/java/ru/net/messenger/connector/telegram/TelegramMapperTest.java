@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import ru.net.messenger.connector.MessengerConnector.ExternalMessage;
+import ru.net.messenger.connector.model.ExternalMessageDto;
 import ru.net.messenger.connector.telegram.TelegramMapper.ExtractedTdContent;
 import ru.net.messenger.domain.enums.MessageDirection;
 import ru.net.messenger.service.FileService;
@@ -164,7 +164,7 @@ class TelegramMapperTest {
         user.lastName = "Petrov";
         when(client.send(any(TdApi.GetUser.class))).thenReturn(CompletableFuture.completedFuture(user));
 
-        ExternalMessage ext = mapper.toExternalMessage(client, msg, new ExtractedTdContent("hi", null, null, null));
+        ExternalMessageDto ext = mapper.toExternalMessage(client, msg, new ExtractedTdContent("hi", null, null, null));
 
         assertEquals("99", ext.externalMessageId());
         assertEquals("42", ext.senderExternalId());

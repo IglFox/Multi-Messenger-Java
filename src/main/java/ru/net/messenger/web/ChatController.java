@@ -7,14 +7,17 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.net.messenger.domain.Chat;
 import ru.net.messenger.domain.enums.ProviderType;
 import ru.net.messenger.dto.ChatDto;
+import ru.net.messenger.dto.HistoryLoadResponse;
 import ru.net.messenger.service.ChatService;
 import ru.net.messenger.service.FileService;
+import ru.net.messenger.service.HistorySyncService;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -25,10 +28,16 @@ public class ChatController {
 
     private final ChatService chatService;
     private final FileService fileService;
+    private final HistorySyncService historySyncService;
 
-    public ChatController(ChatService chatService, FileService fileService) {
+    public ChatController(
+            ChatService chatService,
+            FileService fileService,
+            HistorySyncService historySyncService
+    ) {
         this.chatService = chatService;
         this.fileService = fileService;
+        this.historySyncService = historySyncService;
     }
 
     @GetMapping
@@ -54,5 +63,14 @@ public class ChatController {
                 .header("X-Content-Type-Options", "nosniff")
                 .contentType(MediaType.IMAGE_JPEG)
                 .body(resource);
+    }
+
+    @PostMapping("/{id}/history/load")
+    public HistoryLoadResponse loadHistory(
+            @AuthenticationPrincipal Long userId,
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "50") int limit
+    ) {
+        return historySyncService.loadOlderHistory(userId, id, limit);
     }
 }

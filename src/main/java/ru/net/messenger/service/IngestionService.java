@@ -1,0 +1,553 @@
+package ru.net.messenger.service;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.event.EventListener;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import ru.net.messenger.connector.event.ConnectorEvent;
+import ru.net.messenger.connector.model.ExternalChatDto;
+import ru.net.messenger.connector.model.ExternalMessageDto;
+import ru.net.messenger.connector.model.IngestionSource;
+import ru.net.messenger.domain.Chat;
+import ru.net.messenger.domain.ChatMember;
+import ru.net.messenger.domain.ConnectedAccount;
+import ru.net.messenger.domain.Message;
+import ru.net.messenger.domain.enums.AccountStatus;
+import ru.net.messenger.domain.enums.ChatType;
+import ru.net.messenger.domain.enums.MessageDirection;
+import ru.net.messenger.domain.enums.ProviderType;
+import ru.net.messenger.dto.AttachmentDto;
+import ru.net.messenger.dto.MessageDto;
+import ru.net.messenger.repo.ChatMemberRepository;
+import ru.net.messenger.repo.ChatRepository;
+import ru.net.messenger.repo.ConnectedAccountRepository;
+import ru.net.messenger.repo.MessageRepository;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Единый пайплайн записи (ingestion) данных от коннекторов в PostgreSQL и рассылки STOMP-уведомлений.
+ */
+@Service
+public class IngestionService {
+
+    private static final Logger log = LoggerFactory.getLogger(IngestionService.class);
+
+    private final MessageRepository messageRepository;
+    private final ChatRepository chatRepository;
+    private final ChatMemberRepository chatMemberRepository;
+    private final ConnectedAccountRepository accountRepository;
+    private final FileService fileService;
+    private final RealtimeEventService realtimeEventService;
+    private final TransactionTemplate transactionTemplate;
+
+    public IngestionService(
+            MessageRepository messageRepository,
+            ChatRepository chatRepository,
+            ChatMemberRepository chatMemberRepository,
+            ConnectedAccountRepository accountRepository,
+            FileService fileService,
+            RealtimeEventService realtimeEventService,
+            TransactionTemplate transactionTemplate
+    ) {
+        this.messageRepository = messageRepository;
+        this.chatRepository = chatRepository;
+        this.chatMemberRepository = chatMemberRepository;
+        this.accountRepository = accountRepository;
+        this.fileService = fileService;
+        this.realtimeEventService = realtimeEventService;
+        this.transactionTemplate = transactionTemplate;
+    }
+
+    @Async("incomingEventExecutor")
+    @EventListener
+    public void onConnectorEvent(ConnectorEvent event) {
+        switch (event) {
+            case ConnectorEvent.MessageUpsertedEvent msg -> ingestMessage(msg);
+            case ConnectorEvent.ChatUpsertedEvent chat -> ingestChat(chat);
+            case ConnectorEvent.PresenceUpdatedEvent presence -> onPresenceUpdated(presence);
+            case ConnectorEvent.AccountStatusChangedEvent status -> onAccountStatusChanged(status);
+            case ConnectorEvent.AccountRateLimitedEvent rateLimit -> onAccountRateLimited(rateLimit);
+        }
+    }
+
+    public void ingestChat(ConnectorEvent.ChatUpsertedEvent event) {
+        if (event == null || event.chat() == null) {
+            return;
+        }
+        ExternalChatDto ext = event.chat();
+        try {
+            transactionTemplate.executeWithoutResult(tx -> {
+                Chat existing = chatRepository
+                        .findByConnectedAccountIdAndExternalChatId(event.accountId(), ext.externalChatId())
+                        .orElse(null);
+                if (existing == null) {
+                    if (ext.type() == null || ext.title() == null) {
+                        return;
+                    }
+                    ConnectedAccount account = accountRepository.findById(event.accountId()).orElse(null);
+                    if (account == null) {
+                        return;
+                    }
+                    Chat created = new Chat(account, ext.externalChatId(), ext.type(), ext.title());
+                    if (ext.avatarPath() != null && !ext.avatarPath().isBlank()) {
+                        created.setAvatarPath(ext.avatarPath());
+                    }
+                    if (ext.presenceStatus() != null) {
+                        created.setPresenceStatus(ext.presenceStatus());
+                    }
+                    if (ext.lastSeenAt() != null) {
+                        created.setLastSeenAt(ext.lastSeenAt());
+                    }
+                    if (ext.lastMessageAt() != null) {
+                        created.setLastMessageAt(ext.lastMessageAt());
+                    }
+                    chatRepository.save(created);
+                    return;
+                }
+                if (ext.type() != null) {
+                    existing.setType(ext.type());
+                }
+                if (ext.title() != null && !ext.title().isBlank()) {
+                    existing.setTitle(ext.title());
+                }
+                if (ext.avatarPath() != null && !ext.avatarPath().isBlank()) {
+                    existing.setAvatarPath(ext.avatarPath());
+                }
+                if (ext.presenceStatus() != null) {
+                    existing.setPresenceStatus(ext.presenceStatus());
+                }
+                if (ext.lastSeenAt() != null) {
+                    existing.setLastSeenAt(ext.lastSeenAt());
+                }
+                if (ext.lastMessageAt() != null
+                        && (existing.getLastMessageAt() == null || ext.lastMessageAt().isAfter(existing.getLastMessageAt()))) {
+                    existing.setLastMessageAt(ext.lastMessageAt());
+                }
+                chatRepository.save(existing);
+            });
+        } catch (DataIntegrityViolationException e) {
+            log.debug("Concurrent chat upsert for account {} chat {}", event.accountId(), ext.externalChatId());
+        }
+    }
+
+    public void ingestMessage(ConnectorEvent.MessageUpsertedEvent event) {
+        if (event == null || event.message() == null) {
+            return;
+        }
+        try {
+            ChatInfo chatInfo = ensureChat(
+                    event.accountId(),
+                    event.externalChatId(),
+                    event.chatTitle(),
+                    event.chatType()
+            );
+            if (chatInfo == null) {
+                return;
+            }
+
+            ExternalMessageDto ext = event.message();
+            String memberExtId = (ext.senderExternalId() != null && !ext.senderExternalId().isBlank())
+                    ? ext.senderExternalId()
+                    : event.externalChatId();
+            String memberName = (ext.senderName() != null && !ext.senderName().isBlank())
+                    ? ext.senderName()
+                    : event.chatTitle();
+            ChatMember senderMember = ensureMember(
+                    chatInfo.chatId(), memberExtId, memberName, event.chatTitle(), ext.senderAvatarPath());
+
+            PersistedMessage persisted;
+            try {
+                persisted = transactionTemplate.execute(status -> {
+                    Chat chat = chatRepository.findById(chatInfo.chatId()).orElse(null);
+                    if (chat == null) {
+                        return null;
+                    }
+                    if (ext.externalMessageId() != null
+                            && messageRepository.findByChatIdAndExternalMessageId(chat.getId(), ext.externalMessageId()).isPresent()) {
+                        return null;
+                    }
+
+                    String resolvedPreview = ext.replyPreview();
+                    if (resolvedPreview == null && ext.replyToExternalId() != null) {
+                        resolvedPreview = messageRepository.findByChatIdAndExternalMessageId(chat.getId(), ext.replyToExternalId())
+                                .map(m -> MessageService.truncatePreview(m.getBody()))
+                                .orElse("Исходное сообщение недоступно");
+                    }
+
+                    Instant timestamp = ext.sentAt() != null ? ext.sentAt() : Instant.now();
+                    Message msg = new Message(
+                            chat,
+                            senderMember,
+                            ext.externalMessageId(),
+                            ext.subject(),
+                            ext.body(),
+                            ext.direction(),
+                            timestamp
+                    );
+                    msg.setReplyToExternalId(ext.replyToExternalId());
+                    msg.setThreadRootExternalId(ext.threadRootExternalId());
+                    msg.setReplyPreview(resolvedPreview);
+
+                    Message saved = messageRepository.save(msg);
+                    if (chat.getType() == ChatType.PRIVATE && ext.direction() == MessageDirection.INCOMING) {
+                        if (ext.senderAvatarPath() != null && !ext.senderAvatarPath().isBlank()) {
+                            chat.setAvatarPath(ext.senderAvatarPath());
+                        }
+                        if (ext.senderName() != null && !ext.senderName().isBlank()
+                                && !ext.senderName().startsWith("Telegram #")) {
+                            chat.setTitle(ext.senderName());
+                        }
+                    }
+                    if (chat.getLastMessageAt() == null || timestamp.isAfter(chat.getLastMessageAt())) {
+                        chat.setLastMessageAt(timestamp);
+                    }
+                    return new PersistedMessage(MessageDto.from(saved), true);
+                });
+            } catch (DataIntegrityViolationException ignored) {
+                return;
+            }
+
+            if (persisted == null) {
+                return;
+            }
+
+            MessageDto finalDto = persisted.dto();
+            if (event.attachmentTempPath() != null) {
+                try {
+                    AttachmentDto attDto = fileService.storeLocalAttachment(
+                            finalDto.id(),
+                            event.attachmentTempPath(),
+                            event.attachmentFileName(),
+                            event.attachmentMimeType()
+                    );
+                    if (attDto != null) {
+                        finalDto = new MessageDto(
+                                finalDto.id(),
+                                finalDto.chatId(),
+                                finalDto.externalMessageId(),
+                                finalDto.provider(),
+                                finalDto.senderName(),
+                                finalDto.senderAvatarUrl(),
+                                finalDto.subject(),
+                                finalDto.body(),
+                                finalDto.direction(),
+                                finalDto.sentAt(),
+                                finalDto.replyToExternalId(),
+                                finalDto.threadRootExternalId(),
+                                finalDto.replyPreview(),
+                                List.of(attDto)
+                        );
+                    }
+                } catch (Exception attEx) {
+                    log.warn("Failed to store incoming attachment for message {}: {}", finalDto.id(), attEx.getMessage());
+                }
+            }
+
+            if (event.source() == IngestionSource.REALTIME) {
+                realtimeEventService.notifyNewMessage(chatInfo.userId(), finalDto);
+            }
+        } catch (Exception e) {
+            log.warn("Failed to process incoming message event for chat {}: {}", event.externalChatId(), e.getMessage());
+        }
+    }
+
+    /**
+     * Пакетная запись батча истории в одной короткой транзакции без отправки STOMP-сообщений.
+     */
+    public List<MessageDto> ingestHistoryBatch(Long accountId, Long chatId, List<ExternalMessageDto> rawMessages) {
+        if (chatId == null || rawMessages == null || rawMessages.isEmpty()) {
+            return List.of();
+        }
+        List<ExternalMessageDto> sortedMessages = rawMessages.stream()
+                .sorted(Comparator.comparing(ExternalMessageDto::sentAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+
+        try {
+            List<MessageDto> result = transactionTemplate.execute(status -> {
+                Chat chat = chatRepository.findById(chatId).orElse(null);
+                if (chat == null) {
+                    return List.of();
+                }
+                Map<String, ChatMember> memberCache = new HashMap<>();
+                List<MessageDto> savedDtos = new ArrayList<>();
+                Instant maxTimestamp = chat.getLastMessageAt();
+
+                for (ExternalMessageDto extMsg : sortedMessages) {
+                    if (extMsg.externalMessageId() != null
+                            && messageRepository.findByChatIdAndExternalMessageId(chatId, extMsg.externalMessageId()).isPresent()) {
+                        continue;
+                    }
+                    ChatMember senderMember = null;
+                    if (extMsg.senderExternalId() != null || extMsg.senderName() != null) {
+                        String extUserId = extMsg.senderExternalId() != null
+                                ? extMsg.senderExternalId()
+                                : extMsg.senderName();
+                        senderMember = memberCache.get(extUserId);
+                        if (senderMember == null) {
+                            senderMember = ensureMemberInTx(
+                                    chat, extUserId, extMsg.senderName(), null, extMsg.senderAvatarPath());
+                            if (senderMember != null) {
+                                memberCache.put(extUserId, senderMember);
+                            }
+                        }
+                    }
+
+                    Instant timestamp = extMsg.sentAt() != null ? extMsg.sentAt() : Instant.now();
+                    String preview = extMsg.replyPreview();
+                    if (preview == null && extMsg.replyToExternalId() != null) {
+                        preview = messageRepository.findByChatIdAndExternalMessageId(chatId, extMsg.replyToExternalId())
+                                .map(m -> MessageService.truncatePreview(m.getBody()))
+                                .orElse("Исходное сообщение недоступно");
+                    }
+
+                    Message msg = new Message(
+                            chat,
+                            senderMember,
+                            extMsg.externalMessageId(),
+                            extMsg.subject(),
+                            extMsg.body(),
+                            extMsg.direction(),
+                            timestamp
+                    );
+                    msg.setReplyToExternalId(extMsg.replyToExternalId());
+                    msg.setThreadRootExternalId(extMsg.threadRootExternalId());
+                    msg.setReplyPreview(preview);
+
+                    Message saved = messageRepository.save(msg);
+                    if (maxTimestamp == null || timestamp.isAfter(maxTimestamp)) {
+                        maxTimestamp = timestamp;
+                    }
+                    savedDtos.add(MessageDto.from(saved));
+                }
+
+                if (maxTimestamp != null && !maxTimestamp.equals(chat.getLastMessageAt())) {
+                    chat.setLastMessageAt(maxTimestamp);
+                }
+                return savedDtos;
+            });
+            return result != null ? result : List.of();
+        } catch (DataIntegrityViolationException e) {
+            log.debug("Concurrent duplicate during ingestHistoryBatch for chat {}, falling back to per-message upsert", chatId);
+            return ingestHistoryPerMessageFallback(chatId, sortedMessages);
+        }
+    }
+
+    private List<MessageDto> ingestHistoryPerMessageFallback(Long chatId, List<ExternalMessageDto> sortedMessages) {
+        List<MessageDto> savedDtos = new ArrayList<>();
+        for (ExternalMessageDto extMsg : sortedMessages) {
+            try {
+                MessageDto dto = transactionTemplate.execute(status -> {
+                    Chat chat = chatRepository.findById(chatId).orElse(null);
+                    if (chat == null) {
+                        return null;
+                    }
+                    if (extMsg.externalMessageId() != null
+                            && messageRepository.findByChatIdAndExternalMessageId(chatId, extMsg.externalMessageId()).isPresent()) {
+                        return null;
+                    }
+                    ChatMember senderMember = null;
+                    if (extMsg.senderExternalId() != null || extMsg.senderName() != null) {
+                        String extUserId = extMsg.senderExternalId() != null ? extMsg.senderExternalId() : extMsg.senderName();
+                        senderMember = ensureMember(chatId, extUserId, extMsg.senderName(), null, extMsg.senderAvatarPath());
+                    }
+                    Instant timestamp = extMsg.sentAt() != null ? extMsg.sentAt() : Instant.now();
+                    String preview = extMsg.replyPreview();
+                    if (preview == null && extMsg.replyToExternalId() != null) {
+                        preview = messageRepository.findByChatIdAndExternalMessageId(chatId, extMsg.replyToExternalId())
+                                .map(m -> MessageService.truncatePreview(m.getBody()))
+                                .orElse("Исходное сообщение недоступно");
+                    }
+                    Message msg = new Message(
+                            chat, senderMember, extMsg.externalMessageId(),
+                            extMsg.subject(), extMsg.body(), extMsg.direction(), timestamp
+                    );
+                    msg.setReplyToExternalId(extMsg.replyToExternalId());
+                    msg.setThreadRootExternalId(extMsg.threadRootExternalId());
+                    msg.setReplyPreview(preview);
+                    Message saved = messageRepository.save(msg);
+                    if (chat.getLastMessageAt() == null || timestamp.isAfter(chat.getLastMessageAt())) {
+                        chat.setLastMessageAt(timestamp);
+                    }
+                    return MessageDto.from(saved);
+                });
+                if (dto != null) {
+                    savedDtos.add(dto);
+                }
+            } catch (DataIntegrityViolationException ignored) {
+                // Сообщение уже вставлено параллельным потоком
+            }
+        }
+        return savedDtos;
+    }
+
+    public void onAccountRateLimited(ConnectorEvent.AccountRateLimitedEvent event) {
+        if (event == null || event.accountId() == null) {
+            return;
+        }
+        AccountNotifyInfo info = transactionTemplate.execute(tx -> {
+            accountRepository.updateRateLimit(event.accountId(), event.blockedUntil(), event.reason());
+            return accountRepository.findById(event.accountId())
+                    .map(acc -> new AccountNotifyInfo(acc.getUser().getId(), acc.getProvider(), acc.getStatus()))
+                    .orElse(null);
+        });
+        if (info != null) {
+            realtimeEventService.notifyAccountRateLimited(
+                    info.userId(),
+                    event.accountId(),
+                    event.provider() != null ? event.provider() : info.provider(),
+                    info.status(),
+                    event.blockedUntil(),
+                    event.reason()
+            );
+        }
+    }
+
+    public void onPresenceUpdated(ConnectorEvent.PresenceUpdatedEvent event) {
+        if (event == null || event.externalChatId() == null) {
+            return;
+        }
+        var updated = transactionTemplate.execute(tx ->
+                chatRepository.findByConnectedAccountIdAndExternalChatId(event.accountId(), event.externalChatId())
+                        .map(chat -> {
+                            chat.setPresenceStatus(event.status());
+                            if (event.lastSeenAt() != null) {
+                                chat.setLastSeenAt(event.lastSeenAt());
+                            }
+                            chatRepository.save(chat);
+                            return new Object[]{chat.getId(), chat.getConnectedAccount().getUser().getId(), chat.getLastSeenAt()};
+                        })
+                        .orElse(null)
+        );
+        if (updated != null) {
+            realtimeEventService.notifyPresence(
+                    (Long) updated[1],
+                    (Long) updated[0],
+                    event.status(),
+                    (Instant) updated[2]
+            );
+        }
+    }
+
+    public void onAccountStatusChanged(ConnectorEvent.AccountStatusChangedEvent event) {
+        if (event == null || event.accountId() == null) {
+            return;
+        }
+        AccountNotifyInfo info = transactionTemplate.execute(tx ->
+                accountRepository.findById(event.accountId())
+                        .map(acc -> {
+                            acc.setStatus(event.status());
+                            accountRepository.save(acc);
+                            return new AccountNotifyInfo(acc.getUser().getId(), acc.getProvider(), acc.getStatus());
+                        })
+                        .orElse(null)
+        );
+        if (info != null) {
+            realtimeEventService.notifyAccountStatus(
+                    info.userId(), event.accountId(), info.provider(), event.status());
+        }
+    }
+
+    private ChatInfo ensureChat(Long accountId, String externalChatId, String fallbackTitle, ChatType fallbackType) {
+        try {
+            return transactionTemplate.execute(status -> {
+                ConnectedAccount account = accountRepository.findById(accountId).orElse(null);
+                if (account == null) {
+                    return null;
+                }
+                Chat chat = chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, externalChatId)
+                        .orElseGet(() -> chatRepository.save(new Chat(account, externalChatId, fallbackType, fallbackTitle)));
+                if (fallbackTitle != null && !fallbackTitle.isBlank() && !fallbackTitle.startsWith("Telegram #")) {
+                    String currentTitle = chat.getTitle();
+                    if (currentTitle == null || currentTitle.isBlank() || currentTitle.startsWith("Telegram #")) {
+                        chat.setTitle(fallbackTitle);
+                        chat.setType(fallbackType);
+                        chatRepository.save(chat);
+                    }
+                }
+                return new ChatInfo(chat.getId(), account.getUser().getId());
+            });
+        } catch (DataIntegrityViolationException e) {
+            return transactionTemplate.execute(status -> {
+                ConnectedAccount account = accountRepository.findById(accountId).orElse(null);
+                if (account == null) {
+                    return null;
+                }
+                return chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, externalChatId)
+                        .map(c -> new ChatInfo(c.getId(), account.getUser().getId()))
+                        .orElse(null);
+            });
+        }
+    }
+
+    private ChatMember ensureMember(
+            Long chatId,
+            String externalUserId,
+            String displayName,
+            String chatTitle,
+            String avatarPath
+    ) {
+        String resolvedName = (displayName != null && !displayName.isBlank())
+                ? displayName
+                : (chatTitle != null && !chatTitle.isBlank() ? chatTitle : externalUserId);
+        try {
+            return transactionTemplate.execute(status -> {
+                Chat chat = chatRepository.findById(chatId).orElse(null);
+                if (chat == null) {
+                    return null;
+                }
+                return ensureMemberInTx(chat, externalUserId, resolvedName, chatTitle, avatarPath);
+            });
+        } catch (DataIntegrityViolationException e) {
+            return transactionTemplate.execute(status ->
+                    chatMemberRepository.findByChatIdAndExternalUserId(chatId, externalUserId).orElse(null)
+            );
+        }
+    }
+
+    private ChatMember ensureMemberInTx(
+            Chat chat,
+            String externalUserId,
+            String displayName,
+            String chatTitle,
+            String avatarPath
+    ) {
+        String resolvedName = (displayName != null && !displayName.isBlank())
+                ? displayName
+                : (chatTitle != null && !chatTitle.isBlank() ? chatTitle : externalUserId);
+        ChatMember existing = chatMemberRepository
+                .findByChatIdAndExternalUserId(chat.getId(), externalUserId)
+                .orElse(null);
+        if (existing != null) {
+            boolean dirty = false;
+            if (resolvedName != null && !resolvedName.isBlank() && !resolvedName.startsWith("Telegram #")
+                    && !resolvedName.equals(existing.getDisplayName())) {
+                existing.setDisplayName(resolvedName);
+                dirty = true;
+            }
+            if (avatarPath != null && !avatarPath.isBlank() && !avatarPath.equals(existing.getAvatarPath())) {
+                existing.setAvatarPath(avatarPath);
+                dirty = true;
+            }
+            return dirty ? chatMemberRepository.save(existing) : existing;
+        }
+        return chatMemberRepository.save(new ChatMember(chat, externalUserId, resolvedName, avatarPath));
+    }
+
+    private record ChatInfo(Long chatId, Long userId) {
+    }
+
+    private record PersistedMessage(MessageDto dto, boolean created) {
+    }
+
+    private record AccountNotifyInfo(Long userId, ProviderType provider, AccountStatus status) {
+    }
+}

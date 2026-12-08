@@ -5,22 +5,27 @@ import it.tdlight.client.SimpleTelegramClient;
 import it.tdlight.jni.TdApi;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import ru.net.messenger.connector.AbstractMessengerConnector;
-import ru.net.messenger.connector.IncomingMessageEvent;
+import ru.net.messenger.connector.capability.AvatarSupport;
+import ru.net.messenger.connector.capability.HistoryLoader;
+import ru.net.messenger.connector.capability.MessageSender;
+import ru.net.messenger.connector.event.ConnectorEvent;
+import ru.net.messenger.connector.event.ConnectorEventSink;
+import ru.net.messenger.connector.model.ConnectorAccountContext;
+import ru.net.messenger.connector.model.ExternalChatDto;
+import ru.net.messenger.connector.model.ExternalMessageDto;
+import ru.net.messenger.connector.model.HistoryPageResult;
+import ru.net.messenger.connector.model.IngestionSource;
+import ru.net.messenger.connector.model.LoadHistoryCommand;
 import ru.net.messenger.connector.telegram.TelegramMapper.ChatMeta;
 import ru.net.messenger.connector.telegram.TelegramMapper.ExtractedTdContent;
 import ru.net.messenger.connector.telegram.TelegramMapper.PresenceInfo;
-import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.enums.AccountStatus;
 import ru.net.messenger.domain.enums.ChatType;
-import ru.net.messenger.domain.enums.PresenceStatus;
 import ru.net.messenger.domain.enums.ProviderType;
-import ru.net.messenger.repo.ChatRepository;
 import ru.net.messenger.service.CryptoService;
 import ru.net.messenger.service.FileService;
 
@@ -41,41 +46,37 @@ import java.util.concurrent.TimeUnit;
  * поверх {@link TelegramSessionManager} и {@link TelegramMapper}.
  */
 @Component
-public class TelegramConnector extends AbstractMessengerConnector {
+public class TelegramConnector extends AbstractMessengerConnector implements MessageSender, HistoryLoader, AvatarSupport {
 
     private static final Logger log = LoggerFactory.getLogger(TelegramConnector.class);
 
     private final TelegramSessionManager sessionManager;
     private final TelegramMapper mapper;
+    private final TelegramRateLimitGuard rateLimitGuard;
     private final FileService fileService;
-    private final ChatRepository chatRepository;
-    private final TransactionTemplate transactionTemplate;
-    private final ApplicationEventPublisher eventPublisher;
+    private final ConnectorEventSink eventSink;
     private final Set<Long> selfSentAttachmentIds = ConcurrentHashMap.newKeySet();
     private final Set<Long> avatarSyncInProgress = ConcurrentHashMap.newKeySet();
-    private final Map<Long, Instant> avatarSyncCooldownUntil = new ConcurrentHashMap<>();
 
     public TelegramConnector(
             CryptoService cryptoService,
             ObjectMapper objectMapper,
             TelegramSessionManager sessionManager,
             TelegramMapper mapper,
+            TelegramRateLimitGuard rateLimitGuard,
             FileService fileService,
-            ChatRepository chatRepository,
-            TransactionTemplate transactionTemplate,
-            ApplicationEventPublisher eventPublisher
+            ConnectorEventSink eventSink
     ) {
         super(cryptoService, objectMapper);
         this.sessionManager = sessionManager;
         this.mapper = mapper;
+        this.rateLimitGuard = rateLimitGuard;
         this.fileService = fileService;
-        this.chatRepository = chatRepository;
-        this.transactionTemplate = transactionTemplate;
-        this.eventPublisher = eventPublisher;
+        this.eventSink = eventSink;
     }
 
     @Override
-    public ProviderType provider() {
+    public ProviderType providerType() {
         return ProviderType.TELEGRAM;
     }
 
@@ -90,26 +91,26 @@ public class TelegramConnector extends AbstractMessengerConnector {
     }
 
     @Override
-    public void startSession(ConnectedAccount account, Map<String, Object> params) {
+    public void startSession(ConnectorAccountContext account, Map<String, Object> params) {
         Object phoneObj = params != null ? params.get("phone") : null;
-        String phone = phoneObj != null ? String.valueOf(phoneObj) : account.getAccountIdentifier();
+        String phone = phoneObj != null ? String.valueOf(phoneObj) : account.accountIdentifier();
         sessionManager.startLogin(account, phone, this::handleIncomingMessage);
     }
 
     @Override
-    public void submitAuthStep(ConnectedAccount account, String step, String value) {
+    public void submitAuthStep(ConnectorAccountContext account, String step, String value) {
         if ("code".equalsIgnoreCase(step)) {
-            sessionManager.submitCode(account.getId(), value);
+            sessionManager.submitCode(account.accountId(), value);
         } else if ("password".equalsIgnoreCase(step)) {
-            sessionManager.submitPassword(account.getId(), value);
+            sessionManager.submitPassword(account.accountId(), value);
         } else {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported Telegram auth step: " + step);
         }
     }
 
     @Override
-    public void restoreActiveSession(ConnectedAccount account) {
-        if (account.getSessionPath() != null && !account.getSessionPath().isBlank()) {
+    public void restoreActiveSession(ConnectorAccountContext account) {
+        if (account.sessionPath() != null && !account.sessionPath().isBlank()) {
             sessionManager.getOrRestoreClient(account, this::handleIncomingMessage);
         }
     }
@@ -120,27 +121,29 @@ public class TelegramConnector extends AbstractMessengerConnector {
     }
 
     @Override
-    public List<ExternalChat> syncChats(ConnectedAccount account) {
+    public List<ExternalChatDto> syncChats(ConnectorAccountContext account) {
         SimpleTelegramClient client = sessionManager.getOrRestoreClient(account, this::handleIncomingMessage);
         try {
-            client.send(new TdApi.LoadChats(new TdApi.ChatListMain(), 50))
-                    .exceptionally(ex -> null)
-                    .get(15, TimeUnit.SECONDS);
+            if (!rateLimitGuard.isBlocked(account.accountId())) {
+                try (TelegramRateLimitGuard.Permit ignored = rateLimitGuard.acquireHistoryPermit(account.accountId())) {
+                    client.send(new TdApi.LoadChats(new TdApi.ChatListMain(), 50))
+                            .exceptionally(ex -> null)
+                            .get(15, TimeUnit.SECONDS);
+                } catch (TelegramRateLimitGuard.TelegramRateLimitedException e) {
+                    log.debug("Skipping LoadChats for rate-limited account {}", account.accountId());
+                } catch (Exception e) {
+                    if (rateLimitGuard.isRateLimitError(e)) {
+                        rateLimitGuard.recordRateLimit(account.accountId(), e);
+                    }
+                }
+            }
 
             TdApi.Chats chats = client.send(new TdApi.GetChats(new TdApi.ChatListMain(), 50))
                     .get(15, TimeUnit.SECONDS);
 
-            List<ExternalChat> result = new ArrayList<>();
+            List<ExternalChatDto> result = new ArrayList<>();
             List<PendingAvatar> pendingAvatars = new ArrayList<>();
             for (int i = 0; i < chats.chatIds.length; i++) {
-                if (i > 0) {
-                    try {
-                        Thread.sleep(150);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
                 long chatId = chats.chatIds[i];
                 TdApi.Chat tdChat = client.send(new TdApi.GetChat(chatId)).get(10, TimeUnit.SECONDS);
                 ChatType type = (tdChat.type instanceof TdApi.ChatTypePrivate)
@@ -151,9 +154,9 @@ public class TelegramConnector extends AbstractMessengerConnector {
                         : null;
                 String avatarPath = null;
                 if (tdChat.photo != null && tdChat.photo.small != null) {
-                    String avatarKey = "tg-chat-" + account.getId() + "-" + tdChat.id;
+                    String avatarKey = "tg-chat-" + account.accountId() + "-" + tdChat.id;
                     avatarPath = mapper.copyCachedAvatar(tdChat.photo.small, avatarKey, fileService);
-                    if (avatarPath == null) {
+                    if (avatarPath == null && !rateLimitGuard.isBlocked(account.accountId())) {
                         pendingAvatars.add(new PendingAvatar(String.valueOf(tdChat.id), tdChat.photo.small, avatarKey));
                     }
                 }
@@ -168,7 +171,7 @@ public class TelegramConnector extends AbstractMessengerConnector {
                     }
                 }
                 mapper.cacheChatMeta(tdChat.id, tdChat.title, type);
-                result.add(new ExternalChat(
+                result.add(new ExternalChatDto(
                         String.valueOf(tdChat.id),
                         type,
                         tdChat.title,
@@ -178,15 +181,18 @@ public class TelegramConnector extends AbstractMessengerConnector {
                         presence.lastSeenAt()
                 ));
             }
-            startBackgroundAvatarSync(account.getId(), client, pendingAvatars);
+            startBackgroundAvatarSync(account.accountId(), client, pendingAvatars);
             return result;
         } catch (Exception e) {
+            if (rateLimitGuard.isRateLimitError(e)) {
+                rateLimitGuard.recordRateLimit(account.accountId(), e);
+            }
             throw providerError("Failed to sync Telegram chats", e);
         }
     }
 
     @Override
-    public String resolveChatTitle(ConnectedAccount account, String externalChatId) {
+    public String resolveChatTitle(ConnectorAccountContext account, String externalChatId) {
         if (externalChatId == null || externalChatId.isBlank()) {
             return null;
         }
@@ -201,78 +207,139 @@ public class TelegramConnector extends AbstractMessengerConnector {
     }
 
     @Override
-    public Map<String, List<ExternalMessage>> fetchMessagesForChats(
-            ConnectedAccount account,
+    public Map<String, List<ExternalMessageDto>> fetchMessagesForChats(
+            ConnectorAccountContext account,
             List<String> externalChatIds,
             int limitPerChat
     ) {
-        Map<String, List<ExternalMessage>> result = new java.util.LinkedHashMap<>();
-        for (int i = 0; i < externalChatIds.size(); i++) {
-            String chatId = externalChatIds.get(i);
-            result.put(chatId, fetchMessages(account, chatId, limitPerChat));
-            if (i + 1 < externalChatIds.size()) {
-                try {
-                    Thread.sleep(200);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
+        SimpleTelegramClient client = sessionManager.getOrRestoreClient(account, this::handleIncomingMessage);
+        Map<String, List<ExternalMessageDto>> result = new java.util.LinkedHashMap<>();
+        for (String chatIdStr : externalChatIds) {
+            try {
+                long chatId = Long.parseLong(chatIdStr);
+                TdApi.Messages local = client.send(
+                        new TdApi.GetChatHistory(chatId, 0L, 0, Math.clamp(limitPerChat, 1, 100), true)
+                ).get(5, TimeUnit.SECONDS);
+                result.put(chatIdStr, mapMessages(client, local, 0L).messages());
+            } catch (Exception e) {
+                result.put(chatIdStr, List.of());
             }
         }
         return result;
     }
 
     @Override
-    public List<ExternalMessage> fetchMessages(ConnectedAccount account, String externalChatId, int limit) {
-        return fetchMessagesBefore(account, externalChatId, null, limit);
+    public List<ExternalMessageDto> fetchMessages(ConnectorAccountContext account, String externalChatId, int limit) {
+        return loadHistoryBefore(account, new LoadHistoryCommand(externalChatId, null, limit)).messages();
     }
 
     @Override
-    public List<ExternalMessage> fetchMessagesBefore(
-            ConnectedAccount account,
+    public HistoryPageResult loadHistoryBefore(ConnectorAccountContext account, LoadHistoryCommand command) {
+        if (command == null || command.limit() <= 0 || command.externalChatId() == null || command.externalChatId().isBlank()) {
+            return HistoryPageResult.success(List.of(), command != null ? command.cursor() : null, false);
+        }
+        SimpleTelegramClient client = sessionManager.getOrRestoreClient(account, this::handleIncomingMessage);
+        return loadHistoryPageWithClient(account.accountId(), client, command.externalChatId(), command.cursor(), command.limit());
+    }
+
+    HistoryPageResult loadHistoryPageWithClient(
+            Long accountId,
+            SimpleTelegramClient client,
             String externalChatId,
-            String beforeExternalId,
+            String cursor,
             int limit
     ) {
         if (limit <= 0 || externalChatId == null || externalChatId.isBlank()) {
-            return List.of();
+            return HistoryPageResult.success(List.of(), cursor, false);
         }
-        SimpleTelegramClient client = sessionManager.getOrRestoreClient(account, this::handleIncomingMessage);
+        long chatId = Long.parseLong(externalChatId);
+        long fromMessageId = (cursor != null && !cursor.isBlank()) ? Long.parseLong(cursor) : 0L;
+        int localLimit = Math.clamp(limit, 50, 100);
+
+        // Фаза 1: локальный кеш TDLib (onlyLocal = true), бесплатно по лимитам и без сетевого семафора
         try {
-            long chatId = Long.parseLong(externalChatId);
-            long fromMessageId = (beforeExternalId != null && !beforeExternalId.isBlank())
-                    ? Long.parseLong(beforeExternalId)
-                    : 0L;
-
-            TdApi.Messages tdMessages = client.send(
-                    new TdApi.GetChatHistory(chatId, fromMessageId, 0, Math.clamp(limit, 1, 100), false)
+            TdApi.Messages localMessages = client.send(
+                    new TdApi.GetChatHistory(chatId, fromMessageId, 0, localLimit, true)
             ).get(10, TimeUnit.SECONDS);
-
-            if (tdMessages == null || tdMessages.messages == null) {
-                return List.of();
+            MappedBatch localBatch = mapMessages(client, localMessages, fromMessageId);
+            if (!localBatch.messages().isEmpty()) {
+                log.debug("TDLib onlyLocal=true hit for account {} chat {} cursor {}: {} messages",
+                        accountId, chatId, fromMessageId, localBatch.messages().size());
+                String nextCursor = localBatch.minMessageId() != null
+                        ? String.valueOf(localBatch.minMessageId())
+                        : cursor;
+                return HistoryPageResult.success(localBatch.messages(), nextCursor, false);
             }
-
-            List<ExternalMessage> result = new ArrayList<>();
-            for (TdApi.Message tdMsg : tdMessages.messages) {
-                if (tdMsg == null || tdMsg.sendingState != null || (fromMessageId != 0L && tdMsg.id == fromMessageId)) {
-                    continue;
-                }
-                ExtractedTdContent extracted = mapper.extractTdContent(tdMsg);
-                if (extracted == null) {
-                    continue;
-                }
-                result.add(mapper.toExternalMessage(client, tdMsg, extracted));
-            }
-            return result;
+            log.debug("TDLib onlyLocal=true miss (0 messages) for account {} chat {} cursor {}",
+                    accountId, chatId, fromMessageId);
         } catch (Exception e) {
-            log.debug("Failed to fetch Telegram history for chat {}: {}", externalChatId, e.getMessage());
-            return List.of();
+            log.debug("TDLib onlyLocal=true failed for account {} chat {}: {}", accountId, chatId, e.getMessage());
         }
+
+        // Фаза 2: ровно один сетевой запрос (onlyLocal = false) под TelegramRateLimitGuard
+        try (TelegramRateLimitGuard.Permit ignored = rateLimitGuard.acquireHistoryPermit(accountId)) {
+            log.info("TDLib network GetChatHistory(onlyLocal=false) for account {} chat {} fromMessageId={} limit=100",
+                    accountId, chatId, fromMessageId);
+            TdApi.Messages remoteMessages = client.send(
+                    new TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
+            ).get(15, TimeUnit.SECONDS);
+
+            MappedBatch remoteBatch = mapMessages(client, remoteMessages, fromMessageId);
+            boolean rawEmpty = remoteMessages == null || remoteMessages.messages == null || remoteMessages.messages.length == 0;
+            if (rawEmpty) {
+                log.info("TDLib network GetChatHistory returned 0 messages for account {} chat {} -> fullySynced=true",
+                        accountId, chatId);
+                return HistoryPageResult.success(List.of(), cursor, true);
+            }
+            String nextCursor = remoteBatch.minMessageId() != null
+                    ? String.valueOf(remoteBatch.minMessageId())
+                    : cursor;
+            return HistoryPageResult.success(remoteBatch.messages(), nextCursor, false);
+        } catch (TelegramRateLimitGuard.TelegramRateLimitedException e) {
+            log.info("Skipping network GetChatHistory for rate-limited account {} until {}",
+                    accountId, e.getBlockedUntil());
+            return HistoryPageResult.rateLimited(e.getBlockedUntil(), cursor);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return HistoryPageResult.success(List.of(), cursor, false);
+        } catch (Exception e) {
+            if (rateLimitGuard.isRateLimitError(e)) {
+                Instant until = rateLimitGuard.recordRateLimit(accountId, e);
+                return HistoryPageResult.rateLimited(until, cursor);
+            }
+            log.debug("Failed to fetch Telegram history for chat {}: {}", externalChatId, e.getMessage());
+            return HistoryPageResult.success(List.of(), cursor, false);
+        }
+    }
+
+    private MappedBatch mapMessages(SimpleTelegramClient client, TdApi.Messages tdMessages, long fromMessageId) {
+        if (tdMessages == null || tdMessages.messages == null || tdMessages.messages.length == 0) {
+            return new MappedBatch(List.of(), null);
+        }
+        List<ExternalMessageDto> result = new ArrayList<>();
+        Long minId = null;
+        for (TdApi.Message tdMsg : tdMessages.messages) {
+            if (tdMsg == null || tdMsg.sendingState != null || (fromMessageId != 0L && tdMsg.id == fromMessageId)) {
+                continue;
+            }
+            if (minId == null || tdMsg.id < minId) {
+                minId = tdMsg.id;
+            }
+            ExtractedTdContent extracted = mapper.extractTdContent(tdMsg);
+            if (extracted == null) {
+                continue;
+            }
+            result.add(mapper.toExternalMessage(client, tdMsg, extracted));
+        }
+        return new MappedBatch(result, minId);
+    }
+
+    private record MappedBatch(List<ExternalMessageDto> messages, Long minMessageId) {
     }
 
     @Override
     public String sendMessage(
-            ConnectedAccount account,
+            ConnectorAccountContext account,
             String externalChatId,
             String subject,
             String body,
@@ -304,7 +371,7 @@ public class TelegramConnector extends AbstractMessengerConnector {
 
     @Override
     public String sendAttachment(
-            ConnectedAccount account,
+            ConnectorAccountContext account,
             String externalChatId,
             Path filePath,
             String fileName,
@@ -369,20 +436,21 @@ public class TelegramConnector extends AbstractMessengerConnector {
         ChatMeta chatMeta = mapper.resolveChatMeta(client, tdMsg.chatId);
 
         if (extracted.file() == null) {
-            eventPublisher.publishEvent(new IncomingMessageEvent(
+            eventSink.publish(new ConnectorEvent.MessageUpsertedEvent(
                     accountId,
                     String.valueOf(tdMsg.chatId),
                     chatMeta.title(),
                     chatMeta.type(),
-                    mapper.toExternalMessage(client, tdMsg, extracted)
+                    mapper.toExternalMessage(client, tdMsg, extracted),
+                    IngestionSource.REALTIME
             ));
             return;
         }
 
         Thread.startVirtualThread(() -> {
             Path downloadedPath = null;
-            if (client != null) {
-                try {
+            if (client != null && !rateLimitGuard.isBlocked(accountId)) {
+                try (TelegramRateLimitGuard.Permit ignored = rateLimitGuard.acquireDownloadPermit(accountId)) {
                     TdApi.File downloaded = client.send(
                             new TdApi.DownloadFile(extracted.file().id, 1, 0, 0, true)
                     ).get(30, TimeUnit.SECONDS);
@@ -391,11 +459,17 @@ public class TelegramConnector extends AbstractMessengerConnector {
                             && downloaded.local.path != null && !downloaded.local.path.isBlank()) {
                         downloadedPath = Path.of(downloaded.local.path);
                     }
+                } catch (TelegramRateLimitGuard.TelegramRateLimitedException e) {
+                    log.debug("Skipping Telegram attachment download for rate-limited account {}", accountId);
                 } catch (Exception e) {
-                    log.warn("Failed to download Telegram attachment for msg {}: {}", tdMsg.id, e.getMessage());
+                    if (rateLimitGuard.isRateLimitError(e)) {
+                        rateLimitGuard.recordRateLimit(accountId, e);
+                    } else {
+                        log.warn("Failed to download Telegram attachment for msg {}: {}", tdMsg.id, e.getMessage());
+                    }
                 }
             }
-            eventPublisher.publishEvent(new IncomingMessageEvent(
+            eventSink.publish(new ConnectorEvent.MessageUpsertedEvent(
                     accountId,
                     String.valueOf(tdMsg.chatId),
                     chatMeta.title(),
@@ -403,7 +477,8 @@ public class TelegramConnector extends AbstractMessengerConnector {
                     mapper.toExternalMessage(client, tdMsg, extracted),
                     downloadedPath,
                     extracted.fileName(),
-                    extracted.mimeType()
+                    extracted.mimeType(),
+                    IngestionSource.REALTIME
             ));
         });
     }
@@ -413,8 +488,7 @@ public class TelegramConnector extends AbstractMessengerConnector {
             SimpleTelegramClient client,
             List<PendingAvatar> pendingAvatars
     ) {
-        Instant cooldown = avatarSyncCooldownUntil.get(accountId);
-        if (cooldown != null && Instant.now().isBefore(cooldown)) {
+        if (rateLimitGuard.isBlocked(accountId)) {
             return;
         }
         if (pendingAvatars.isEmpty() || !avatarSyncInProgress.add(accountId)) {
@@ -423,36 +497,36 @@ public class TelegramConnector extends AbstractMessengerConnector {
         Thread.startVirtualThread(() -> {
             try {
                 for (int i = 0; i < pendingAvatars.size(); i++) {
-                    if (sessionManager.getActiveClient(accountId) == null) {
+                    if (sessionManager.getActiveClient(accountId) == null || rateLimitGuard.isBlocked(accountId)) {
                         break;
-                    }
-                    if (i > 0) {
-                        try {
-                            Thread.sleep(350);
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                            break;
-                        }
                     }
                     PendingAvatar item = pendingAvatars.get(i);
-                    try {
+                    try (TelegramRateLimitGuard.Permit ignored = rateLimitGuard.acquireDownloadPermit(accountId)) {
                         String avatarPath = mapper.downloadAvatar(client, item.file(), item.avatarKey(), fileService);
                         if (avatarPath != null && !avatarPath.isBlank()) {
-                            transactionTemplate.executeWithoutResult(status ->
-                                    chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, item.externalChatId())
-                                            .filter(c -> c.getAvatarPath() == null || c.getAvatarPath().isBlank())
-                                            .ifPresent(c -> {
-                                                c.setAvatarPath(avatarPath);
-                                                chatRepository.save(c);
-                                            })
-                            );
+                            eventSink.publish(new ConnectorEvent.ChatUpsertedEvent(
+                                    accountId,
+                                    new ExternalChatDto(item.externalChatId(), null, null, null, avatarPath, null, null)
+                            ));
                         }
+                    } catch (TelegramRateLimitGuard.TelegramRateLimitedException e) {
+                        log.info("Stopping background Telegram avatar sync for account {}: {}", accountId, e.getMessage());
+                        break;
                     } catch (IllegalStateException e) {
-                        avatarSyncCooldownUntil.put(accountId, Instant.now().plusSeconds(600));
-                        log.warn("Stopping background Telegram avatar sync for account {} ({}/{}) due to rate limit or timeout; cooling down for 10m",
-                                accountId, i + 1, pendingAvatars.size());
+                        if (rateLimitGuard.isRateLimitError(e)) {
+                            rateLimitGuard.recordRateLimit(accountId, e);
+                            log.warn("Stopping background Telegram avatar sync for account {} ({}/{}) due to rate limit",
+                                    accountId, i + 1, pendingAvatars.size());
+                        } else {
+                            log.warn("Stopping background Telegram avatar sync for account {} ({}/{}) due to timeout/error: {}",
+                                    accountId, i + 1, pendingAvatars.size(), e.getMessage());
+                        }
                         break;
                     } catch (Exception e) {
+                        if (rateLimitGuard.isRateLimitError(e)) {
+                            rateLimitGuard.recordRateLimit(accountId, e);
+                            break;
+                        }
                         log.debug("Background avatar download failed for chat {}: {}", item.externalChatId(), e.getMessage());
                     }
                 }

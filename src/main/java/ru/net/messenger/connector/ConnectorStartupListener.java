@@ -5,9 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
-import ru.net.messenger.domain.ConnectedAccount;
-import ru.net.messenger.domain.enums.AccountStatus;
-import ru.net.messenger.repo.ConnectedAccountRepository;
+import ru.net.messenger.connector.model.ConnectorAccountContext;
 
 import java.util.List;
 import java.util.concurrent.Semaphore;
@@ -22,23 +20,23 @@ public class ConnectorStartupListener {
     private static final Logger log = LoggerFactory.getLogger(ConnectorStartupListener.class);
     private static final int MAX_CONCURRENT_RESTORES = 4;
 
-    private final ConnectedAccountRepository accountRepository;
+    private final ActiveAccountProvider activeAccountProvider;
     private final ConnectorRegistry connectorRegistry;
 
     public ConnectorStartupListener(
-            ConnectedAccountRepository accountRepository,
+            ActiveAccountProvider activeAccountProvider,
             ConnectorRegistry connectorRegistry
     ) {
-        this.accountRepository = accountRepository;
+        this.activeAccountProvider = activeAccountProvider;
         this.connectorRegistry = connectorRegistry;
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
-        List<ConnectedAccount> activeAccounts = accountRepository.findAllByStatus(AccountStatus.ACTIVE);
+        List<ConnectorAccountContext> activeAccounts = activeAccountProvider.findActiveAccounts();
         Semaphore semaphore = new Semaphore(MAX_CONCURRENT_RESTORES);
-        for (ConnectedAccount account : activeAccounts) {
-            connectorRegistry.find(account.getProvider()).ifPresent(connector ->
+        for (ConnectorAccountContext account : activeAccounts) {
+            connectorRegistry.find(account.provider()).ifPresent(connector ->
                     Thread.startVirtualThread(() -> {
                         boolean acquired = false;
                         try {
@@ -46,10 +44,10 @@ public class ConnectorStartupListener {
                             acquired = true;
                             connector.restoreActiveSession(account);
                             log.info("Auto-restored {} connector for account {}",
-                                    account.getProvider(), account.getId());
+                                    account.provider(), account.accountId());
                         } catch (Exception e) {
                             log.warn("Failed to auto-restore {} connector for account {}: {}",
-                                    account.getProvider(), account.getId(), e.getMessage());
+                                    account.provider(), account.accountId(), e.getMessage());
                         } finally {
                             if (acquired) {
                                 semaphore.release();

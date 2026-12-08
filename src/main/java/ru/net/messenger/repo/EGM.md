@@ -5,7 +5,7 @@ Provides Spring Data JPA repositories for persisting and querying users, connect
 
 ## Interface
 - `[UserRepository.java:UserRepository]` - `JpaRepository<User, Long>` (`existsByUsernameOrEmail`, `findByUsername`, `findByUsernameOrEmail`)
-- `[ConnectedAccountRepository.java:ConnectedAccountRepository]` - `JpaRepository<ConnectedAccount, Long>` (`findAllByUserIdOrderByCreatedAtDesc`, `findByIdAndUserId`, `existsByUserIdAndProviderAndAccountIdentifier`)
+- `[ConnectedAccountRepository.java:ConnectedAccountRepository]` - `JpaRepository<ConnectedAccount, Long>` (`findAllByUserIdOrderByCreatedAtDesc`, `findByIdAndUserId`, `existsByUserIdAndProviderAndAccountIdentifier`, `findAllByStatus`)
 - `[ChatRepository.java:ChatRepository]` - `JpaRepository<Chat, Long>` (`findAllByUserIdWithAccount`, `findByConnectedAccountIdAndExternalChatId`, `findByIdAndConnectedAccountUserId`, `findAllByConnectedAccountIdAndTitleStartingWith`)
 - `[ChatMemberRepository.java:ChatMemberRepository]` - `JpaRepository<ChatMember, Long>` (`findByChatIdAndExternalUserId`, `findByIdAndChatConnectedAccountUserId`)
 - `[MessageRepository.java:MessageRepository]` - `JpaRepository<Message, Long>` (`findRecentByChatId`, `findRecentByChatIdBefore`, `searchByUserId`, `findByChatIdAndExternalMessageId`)

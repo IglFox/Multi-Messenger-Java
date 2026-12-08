@@ -1,6 +1,6 @@
 # Архитектура системы
 
-«Мультимессенджер-агрегатор» представляет собой клиент-серверное веб-приложение на Java 21 и Spring Boot, объединяющее личные чаты Telegram, рабочие каналы Mattermost и почтовые ящики Email в едином интерфейсе. Подробные обоснования технических решений приведены в [оглавлении документации](./README.md) и архитектурных записях [ADR-001](./decisions/ADR-001-backend-spring-postgresql.md)–[ADR-011](./decisions/ADR-011-docker-single-origin-and-lazy-telegram-avatars.md).
+«Мультимессенджер-агрегатор» представляет собой клиент-серверное веб-приложение на Java 21 и Spring Boot, объединяющее личные чаты Telegram, рабочие каналы Mattermost и почтовые ящики Email в едином интерфейсе. Подробные обоснования технических решений приведены в [оглавлении документации](./README.md) и архитектурных записях [ADR-001](./decisions/ADR-001-backend-spring-postgresql.md)–[ADR-012](./decisions/ADR-012-tdlib-rate-limit-guard-and-lazy-history.md).
 
 ## 1. Общая схема взаимодействия
 
@@ -13,8 +13,8 @@ Spring Boot (Embedded Tomcat + Java 21 Virtual Threads)
    ├── SecurityFilterChain (JwtAuthFilter — OncePerRequestFilter, permitAll: /, /index.html, /assets/**, /favicon.ico, /api/auth/register|login, /api/health, /ws/**, /error)
    ├── WebSocketConfig (STOMP /ws, ChannelInterceptor проверки JWT, RealtimeEventService → /user/queue/messages|accounts|presence)
    ├── Web / REST Controllers (Auth, User, Account, Chat, Message, File, Health)
-   ├── Services (TransactionTemplate / @Transactional, CryptoService AES-256-GCM)
-   ├── ConnectorRegistry (Telegram TDLib / Mattermost REST+WS / Email IMAPS+SMTP) ──▶ IncomingMessageEvent ──▶ MessageService (@EventListener)
+   ├── Services (TransactionTemplate / @Transactional, IngestionService, HistorySyncService, CryptoService)
+   ├── ConnectorRegistry (Telegram TDLib + TelegramRateLimitGuard / Mattermost REST+WS / Email IMAPS+SMTP) ──▶ ConnectorEventSink ──▶ IngestionService (@EventListener)
    ├── FileService → Local Storage (./uploads — вложения /api/files и аватарки ./uploads/avatars/, ≤ 10 МБ, проверка userId)
    └── Spring Data JPA (JDK Proxy) → Hibernate (validate) → HikariCP / JDBC → PostgreSQL 16 (Flyway)
 ```
@@ -32,9 +32,9 @@ Spring Boot (Embedded Tomcat + Java 21 Virtual Threads)
 
 ## 3. Расширяемая подсистема коннекторов и фронтенд
 
-- **Единый контракт:** каждый провайдер (`TELEGRAM`, `MATTERMOST`, `EMAIL`) реализует интерфейс `MessengerConnector` и наследуется от `AbstractMessengerConnector`, который инкапсулирует расшифровку учётных данных через `CryptoService` (AES-256-GCM с AAD-контекстом `user:<userId>:<PROVIDER>`) и провайдер-специфичное сопоставление ошибок в `ResponseStatusException`.
-- **Автоматическая регистрация и исключения:** `ConnectorRegistry` собирает все `List<MessengerConnector>` через Spring DI, изолируя `AccountService`, `ChatService`, `MessageService`, `FileController` и `ConnectorStartupListener` от конкретных реализаций. Для единой модели тредов используется флаг `useThreadRootForReply()` и поля `reply_to_external_id`, `thread_root_external_id`, `reply_preview` ([ADR-007](./decisions/ADR-007-unified-threads-and-replies.md)).
-- **Приём событий (Push vs Pull) и автовосстановление:** входящие обновления от `TelegramConnector` (`ru.net.messenger.connector.telegram`: `TelegramConnector`, `TelegramSessionManager`, `TelegramMapper`) и `MattermostConnector` (WebSocket) публикуются через `ApplicationEventPublisher` как `IncomingMessageEvent` и обрабатываются транзакционно в `MessageService.onIncomingMessage` (`@EventListener`) с последующим push в `RealtimeEventService`; почта (`EmailConnector`, IMAPS/SMTP) подтягивается по запросу при синхронизации (`UC-7`). При старте приложения `ConnectorStartupListener` (`ApplicationReadyEvent`) восстанавливает `ACTIVE`-сессии на виртуальных потоках.
+- **Единый контракт и Capability Pattern ([ADR-012](./decisions/ADR-012-tdlib-rate-limit-guard-and-lazy-history.md)):** каждый провайдер (`TELEGRAM`, `MATTERMOST`, `EMAIL`) реализует базовый `MessengerConnector` поверх изолированных моделей `connector/model/` (`ConnectorAccountContext`, `ExternalChatDto`, `ExternalMessageDto`, `LoadHistoryCommand`, `HistoryPageResult`) и опциональные capability-интерфейсы (`MessageSender`, `HistoryLoader`, `PresenceSupport`, `AvatarSupport`). Пакет `connector/` не зависит от `repo/`, `web/` и `jakarta.persistence` (проверяется в `ArchitectureRulesTest`).
+- **Автоматическая регистрация и исключения:** `ConnectorRegistry` собирает все `List<MessengerConnector>` через Spring DI и предоставляет доступ к capability (`findMessageSender`, `findHistoryLoader`). Для единой модели тредов используется флаг `useThreadRootForReply()` и поля `reply_to_external_id`, `thread_root_external_id`, `reply_preview` ([ADR-007](./decisions/ADR-007-unified-threads-and-replies.md)).
+- **Приём событий и ленивая история:** входящие обновления публикуются через неблокирующий `ConnectorEventSink` (`sealed interface ConnectorEvent`) и обрабатываются в `IngestionService`. Старая история загружается лениво по курсору через `POST /api/chats/{id}/history/load` (`HistorySyncService` с single-flight защитой по `chatId`), а `TelegramRateLimitGuard` обеспечивает персистентную защиту от `429` (`rate_limit_until`) и двухфазную загрузку `GetChatHistory` (`onlyLocal = true` → `onlyLocal = false`). При старте приложения `ConnectorStartupListener` восстанавливает `ACTIVE`-сессии через порт `ActiveAccountProvider`.
 - **Жизненный цикл:** при завершении работы приложения коннекторы закрывают активные сессии в `@PreDestroy`.
 - **Фронтенд ([ADR-005](./decisions/ADR-005-monorepo-frontend-vite-proxy.md), [ADR-008](./decisions/ADR-008-frontend-shadcn-mattermost-layout.md)):** React 19 SPA в `frontend/` с 3-колоночной компоновкой Mattermost на базе `shadcn/ui` (Radix UI + Tailwind CSS v4): `TopBar`, `ChatSidebar`, `MessageList`/`MessageComposer` и правая панель `ThreadPanel`.
 

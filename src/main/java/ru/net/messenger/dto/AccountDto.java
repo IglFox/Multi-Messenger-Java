@@ -11,7 +11,9 @@ public record AccountDto(
         ProviderType provider,
         String accountIdentifier,
         AccountStatus status,
-        Instant createdAt
+        Instant createdAt,
+        Instant rateLimitUntil,
+        String rateLimitReason
 ) {
     public static AccountDto from(ConnectedAccount account) {
         return new AccountDto(
@@ -19,7 +21,9 @@ public record AccountDto(
                 account.getProvider(),
                 account.getAccountIdentifier(),
                 account.getStatus(),
-                account.getCreatedAt()
+                account.getCreatedAt(),
+                account.getRateLimitUntil(),
+                account.getRateLimitReason()
         );
     }
 }

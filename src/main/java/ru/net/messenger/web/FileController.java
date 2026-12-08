@@ -17,11 +17,11 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
-import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.domain.ChatMember;
 import ru.net.messenger.dto.AttachmentDto;
 import ru.net.messenger.repo.ChatMemberRepository;
 import ru.net.messenger.service.FileService;
+import ru.net.messenger.service.MessageService;
 
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
@@ -31,16 +31,16 @@ import java.util.concurrent.TimeUnit;
 public class FileController {
 
     private final FileService fileService;
-    private final ConnectorRegistry connectorRegistry;
+    private final MessageService messageService;
     private final ChatMemberRepository chatMemberRepository;
 
     public FileController(
             FileService fileService,
-            ConnectorRegistry connectorRegistry,
+            MessageService messageService,
             ChatMemberRepository chatMemberRepository
     ) {
         this.fileService = fileService;
-        this.connectorRegistry = connectorRegistry;
+        this.messageService = messageService;
         this.chatMemberRepository = chatMemberRepository;
     }
 
@@ -53,13 +53,7 @@ public class FileController {
     ) {
         FileService.UploadedAttachment uploaded = fileService.uploadWithTarget(userId, messageId, file);
         try {
-            connectorRegistry.getRequired(uploaded.account().getProvider()).sendAttachment(
-                    uploaded.account(),
-                    uploaded.externalChatId(),
-                    uploaded.storedPath(),
-                    uploaded.originalName(),
-                    null
-            );
+            messageService.dispatchAttachment(uploaded);
         } catch (RuntimeException e) {
             fileService.deleteUploadedAttachment(uploaded.dto().id(), uploaded.storedPath());
             throw e;

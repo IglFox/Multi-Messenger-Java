@@ -4,16 +4,18 @@
 Domain-specific React components implementing authentication, chat navigation, message feeds, threaded replies, message composition, attachment downloads, message forwarding, and messenger account management. Built on top of `./ui/EGM.md`, `../api.js`, and `../lib/utils.js`.
 
 ## Interface
+- `[AccountRail.jsx:AccountRail]` — Left vertical rail for filtering chats by connected account (`selectedAccountId`) or opening `AccountsModal`.
 - `[AccountsModal.jsx:AccountsModal]` — Modal dialog for listing, syncing, deleting, and connecting Telegram (phone + code + 2FA), Mattermost (URL + PAT), and Email (IMAP/SMTP + app password) accounts.
 - `[AttachmentList.jsx:AttachmentList]`, `[AttachmentList.jsx:formatFileSize]` — Renders downloadable attachment chips with size formatting and loading/error states.
 - `[AuthView.jsx:AuthView]` — Login and registration view with tab switching and credential submission.
 - `[ErrorBoundary.jsx:ErrorBoundary]` — React error boundary class component catching render errors and offering page reload recovery.
-- `[ChatSidebar.jsx:ChatSidebar]` — Left navigation sidebar with local chat title filtering, provider filter tabs (`ALL`, `TELEGRAM`, `MATTERMOST`, `EMAIL`), collapsible `Channels` and `Direct Messages` sections, and account modal trigger.
+- `[ChatSidebar.jsx:ChatSidebar]` — Left navigation sidebar with local chat title filtering, global message search (`onSearchSubmit`, `searchResults`, `onSelectSearchResult`, `onClearSearch`), segmented filter tabs (`PRIVATE` "Чаты", `UNREAD` "Непрочитанные", `GROUPS` "Группы") over a flat `ChatCard` list, and a bottom `"Новый чат"` stub button (`stubNotice`).
 - `[ForwardModal.jsx:ForwardModal]` — Modal dialog to search and select a target chat across any provider for forwarding a message.
 - `[MessageComposer.jsx:MessageComposer]` — Message input form supporting Enter-to-send, Shift+Enter newline, reply preview bar, optional email subject field, and multi-file attachment staging.
-- `[MessageList.jsx:MessageList]`, `[MessageList.jsx:resolveSenderName]`, `[MessageList.jsx:pluralizeReplies]` — Main message timeline with day dividers, 5-minute sender grouping, hover action bar (reply, thread, forward), sandboxed HTML/plain-text email rendering with expand/collapse, attachment lists, and thread reply counters.
-- `[ThreadPanel.jsx:ThreadPanel]` — Right-side drawer displaying a thread's root message, filtered replies, and a compact `[MessageComposer.jsx:MessageComposer]` for thread replies.
-- `[TopBar.jsx:TopBar]` — Top application bar with brand header, global message search + results popover, WebSocket status indicator, theme toggle, accounts button, and user dropdown menu.
+- `[MessageList.jsx:MessageList]`, `[MessageList.jsx:resolveSenderName]`, `[MessageList.jsx:pluralizeReplies]` — Main message timeline with history pagination (`hasMore`, `isLoadingMore`, `onLoadMore` rendering "Загрузить более ранние"), day dividers, 5-minute sender grouping, hover action bar (reply, thread, forward), sandboxed HTML/plain-text email rendering with expand/collapse, attachment lists, and thread reply counters.
+- `[ProviderIcon.jsx:ProviderIcon]` — SVG icon component for `TELEGRAM`, `MATTERMOST`, and `EMAIL` providers.
+- `[ThreadPanel.jsx:ThreadPanel]` — Right-side dual-tab Inspector (`activeTab`: `'THREAD' | 'PROFILE'`, `onTabChange`) displaying either a thread's root message, filtered replies, and a compact `[MessageComposer.jsx:MessageComposer]`, or chat/user profile details with an avatar zoom `Dialog`.
+- `[TopBar.jsx:TopBar]` — Top application bar with brand header, WebSocket status indicator, theme toggle, and user dropdown menu (including an accounts modal `DropdownMenuItem`).
 - Subdirectories: `./ui/EGM.md` — Reusable Radix/Tailwind UI primitives.
 
 ## Invariants

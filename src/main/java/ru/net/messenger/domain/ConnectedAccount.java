@@ -48,6 +48,12 @@ public class ConnectedAccount {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
+    @Column(name = "rate_limit_until")
+    private Instant rateLimitUntil;
+
+    @Column(name = "rate_limit_reason", length = 255)
+    private String rateLimitReason;
+
     protected ConnectedAccount() {
     }
 
@@ -99,5 +105,21 @@ public class ConnectedAccount {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public Instant getRateLimitUntil() {
+        return rateLimitUntil;
+    }
+
+    public void setRateLimitUntil(Instant rateLimitUntil) {
+        this.rateLimitUntil = rateLimitUntil;
+    }
+
+    public String getRateLimitReason() {
+        return rateLimitReason;
+    }
+
+    public void setRateLimitReason(String rateLimitReason) {
+        this.rateLimitReason = rateLimitReason;
     }
 }

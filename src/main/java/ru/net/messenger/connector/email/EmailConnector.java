@@ -3,6 +3,13 @@ package ru.net.messenger.connector.email;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.net.messenger.connector.AbstractMessengerConnector;
 import ru.net.messenger.connector.ConnectorNetworkGuard;
+import ru.net.messenger.connector.capability.HistoryLoader;
+import ru.net.messenger.connector.capability.MessageSender;
+import ru.net.messenger.connector.model.ConnectorAccountContext;
+import ru.net.messenger.connector.model.ExternalChatDto;
+import ru.net.messenger.connector.model.ExternalMessageDto;
+import ru.net.messenger.connector.model.HistoryPageResult;
+import ru.net.messenger.connector.model.LoadHistoryCommand;
 import jakarta.mail.Address;
 import jakarta.mail.Authenticator;
 import jakarta.mail.BodyPart;
@@ -27,7 +34,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
-import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.MessageDirection;
 import ru.net.messenger.domain.enums.ProviderType;
@@ -54,7 +60,7 @@ import java.util.stream.Collectors;
  * Письма группируются по email-адресу собеседника в диалоги типа EMAIL_THREAD.
  */
 @Component
-public class EmailConnector extends AbstractMessengerConnector {
+public class EmailConnector extends AbstractMessengerConnector implements MessageSender, HistoryLoader {
 
     private static final Logger log = LoggerFactory.getLogger(EmailConnector.class);
     private static final int CONNECT_TIMEOUT_MS = 10_000;
@@ -77,12 +83,12 @@ public class EmailConnector extends AbstractMessengerConnector {
     }
 
     @Override
-    public ProviderType provider() {
+    public ProviderType providerType() {
         return ProviderType.EMAIL;
     }
 
     @Override
-    public void verifyConnection(ConnectedAccount account) {
+    public void verifyConnection(ConnectorAccountContext account) {
         EmailCredentials creds = readCredentials(account, EmailCredentials.class);
         ConnectorNetworkGuard.validateHostAndPort(creds.imapHost(), creds.imapPort(), "IMAP");
         ConnectorNetworkGuard.validateHostAndPort(creds.smtpHost(), creds.smtpPort(), "SMTP");
@@ -96,7 +102,7 @@ public class EmailConnector extends AbstractMessengerConnector {
     }
 
     @Override
-    public List<ExternalChat> syncChats(ConnectedAccount account) {
+    public List<ExternalChatDto> syncChats(ConnectorAccountContext account) {
         EmailCredentials creds = readCredentials(account, EmailCredentials.class);
         try (Store store = connectImap(creds);
              Folder inbox = store.getFolder("INBOX")) {
@@ -113,7 +119,7 @@ public class EmailConnector extends AbstractMessengerConnector {
             fp.add(FetchProfile.Item.ENVELOPE);
             inbox.fetch(messages, fp);
 
-            Map<String, ExternalChat> threads = new LinkedHashMap<>();
+            Map<String, ExternalChatDto> threads = new LinkedHashMap<>();
 
             for (int i = messages.length - 1; i >= 0; i--) {
                 Message msg = messages[i];
@@ -130,7 +136,7 @@ public class EmailConnector extends AbstractMessengerConnector {
                         : email;
                 Instant sentAt = msg.getSentDate() != null ? msg.getSentDate().toInstant() : Instant.now();
 
-                threads.putIfAbsent(email, new ExternalChat(email, ChatType.EMAIL_THREAD, title, sentAt));
+                threads.putIfAbsent(email, new ExternalChatDto(email, ChatType.EMAIL_THREAD, title, sentAt));
             }
             return new ArrayList<>(threads.values());
         } catch (ResponseStatusException e) {
@@ -141,7 +147,7 @@ public class EmailConnector extends AbstractMessengerConnector {
     }
 
     @Override
-    public List<ExternalMessage> fetchMessages(ConnectedAccount account, String externalChatId, int limit) {
+    public List<ExternalMessageDto> fetchMessages(ConnectorAccountContext account, String externalChatId, int limit) {
         if (limit <= 0 || externalChatId == null || externalChatId.isBlank()) {
             return List.of();
         }
@@ -150,18 +156,123 @@ public class EmailConnector extends AbstractMessengerConnector {
     }
 
     @Override
-    public Map<String, List<ExternalMessage>> fetchMessagesForChats(
-            ConnectedAccount account,
+    public HistoryPageResult loadHistoryBefore(ConnectorAccountContext account, LoadHistoryCommand command) {
+        if (command == null || command.limit() <= 0 || command.externalChatId() == null || command.externalChatId().isBlank()) {
+            return HistoryPageResult.success(List.of(), command != null ? command.cursor() : null, true);
+        }
+        String targetLower = command.externalChatId().toLowerCase(Locale.ROOT);
+        int batchSize = Math.clamp(command.limit(), 1, 50);
+        EmailCredentials creds = readCredentials(account, EmailCredentials.class);
+        ConnectorNetworkGuard.validateHostAndPort(creds.imapHost(), creds.imapPort(), "IMAP");
+
+        Long cursorUid = null;
+        if (command.cursor() != null && !command.cursor().isBlank()) {
+            try {
+                cursorUid = Long.parseLong(command.cursor().trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (cursorUid != null && cursorUid <= 1L) {
+            return HistoryPageResult.success(List.of(), command.cursor(), true);
+        }
+
+        try (Store store = connectImap(creds);
+             Folder inbox = store.getFolder("INBOX")) {
+            inbox.open(Folder.READ_ONLY);
+            int total = inbox.getMessageCount();
+            if (total == 0) {
+                return HistoryPageResult.success(List.of(), command.cursor(), true);
+            }
+
+            Message[] messages;
+            long nextMinUid = -1L;
+            boolean reachedStart;
+
+            if (inbox instanceof UIDFolder uidFolder) {
+                long upperUid;
+                if (cursorUid != null) {
+                    upperUid = cursorUid - 1L;
+                } else {
+                    Message lastMsg = inbox.getMessage(total);
+                    upperUid = uidFolder.getUID(lastMsg);
+                }
+                if (upperUid < 1L) {
+                    return HistoryPageResult.success(List.of(), command.cursor(), true);
+                }
+                long lowerUid = Math.max(1L, upperUid - batchSize + 1L);
+                messages = uidFolder.getMessagesByUID(lowerUid, upperUid);
+                nextMinUid = lowerUid;
+                reachedStart = lowerUid <= 1L;
+            } else {
+                return HistoryPageResult.success(List.of(), command.cursor(), true);
+            }
+
+            FetchProfile fp = new FetchProfile();
+            fp.add(FetchProfile.Item.ENVELOPE);
+            fp.add(FetchProfile.Item.CONTENT_INFO);
+            fp.add("Message-ID");
+            fp.add("In-Reply-To");
+            if (inbox instanceof UIDFolder) {
+                fp.add(UIDFolder.FetchProfileItem.UID);
+            }
+            inbox.fetch(messages, fp);
+
+            List<ExternalMessageDto> result = new ArrayList<>();
+            for (int i = messages.length - 1; i >= 0; i--) {
+                Message msg = messages[i];
+                long uid = uidFolder.getUID(msg);
+                if (nextMinUid < 0 || uid < nextMinUid) {
+                    nextMinUid = uid;
+                }
+                InternetAddress sender = extractFirstAddress(msg.getFrom());
+                if (sender == null || sender.getAddress() == null) {
+                    continue;
+                }
+                String senderLower = sender.getAddress().toLowerCase(Locale.ROOT);
+                if (!targetLower.equals(senderLower)) {
+                    continue;
+                }
+                String extId = resolveExternalMessageId(inbox, msg);
+                String[] inReplyTo = msg.getHeader("In-Reply-To");
+                String replyToExtId = (inReplyTo != null && inReplyTo.length > 0 && !inReplyTo[0].isBlank())
+                        ? inReplyTo[0].trim()
+                        : null;
+                Instant sentAt = msg.getSentDate() != null ? msg.getSentDate().toInstant() : Instant.now();
+                result.add(new ExternalMessageDto(
+                        extId,
+                        sender.getAddress(),
+                        sender.getPersonal(),
+                        msg.getSubject(),
+                        extractText(msg),
+                        MessageDirection.INCOMING,
+                        sentAt,
+                        replyToExtId,
+                        null,
+                        null
+                ));
+            }
+            String nextCursor = nextMinUid > 0 ? String.valueOf(nextMinUid) : command.cursor();
+            return HistoryPageResult.success(result, nextCursor, reachedStart);
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            throw providerError("Failed to load email history", e);
+        }
+    }
+
+    @Override
+    public Map<String, List<ExternalMessageDto>> fetchMessagesForChats(
+            ConnectorAccountContext account,
             List<String> externalChatIds,
             int limitPerChat
     ) {
-        Map<String, List<ExternalMessage>> result = new LinkedHashMap<>();
+        Map<String, List<ExternalMessageDto>> result = new LinkedHashMap<>();
         if (limitPerChat <= 0 || externalChatIds == null || externalChatIds.isEmpty()) {
             return result;
         }
 
         Map<String, String> lowerToOriginal = new LinkedHashMap<>();
-        Map<String, Map<String, ExternalMessage>> collectedByChat = new LinkedHashMap<>();
+        Map<String, Map<String, ExternalMessageDto>> collectedByChat = new LinkedHashMap<>();
         for (String chatId : externalChatIds) {
             if (chatId != null && !chatId.isBlank()) {
                 String lower = chatId.toLowerCase(Locale.ROOT);
@@ -184,8 +295,8 @@ public class EmailConnector extends AbstractMessengerConnector {
             log.info("Email fetchMessagesForChats finished for {}", creds.email());
 
             for (Map.Entry<String, String> entry : lowerToOriginal.entrySet()) {
-                List<ExternalMessage> sorted = collectedByChat.get(entry.getKey()).values().stream()
-                        .sorted(Comparator.comparing(ExternalMessage::sentAt).reversed())
+                List<ExternalMessageDto> sorted = collectedByChat.get(entry.getKey()).values().stream()
+                        .sorted(Comparator.comparing(ExternalMessageDto::sentAt).reversed())
                         .limit(limitPerChat)
                         .toList();
                 result.put(entry.getValue(), sorted);
@@ -202,7 +313,7 @@ public class EmailConnector extends AbstractMessengerConnector {
             Store store,
             EmailCredentials creds,
             Set<String> targetChatsLower,
-            Map<String, Map<String, ExternalMessage>> collectedByChat
+            Map<String, Map<String, ExternalMessageDto>> collectedByChat
     ) {
         try (Folder sent = findSentFolder(store)) {
             if (sent != null) {
@@ -228,7 +339,7 @@ public class EmailConnector extends AbstractMessengerConnector {
             EmailCredentials creds,
             Set<String> targetChatsLower,
             boolean outgoingFolder,
-            Map<String, Map<String, ExternalMessage>> collectedByChat
+            Map<String, Map<String, ExternalMessageDto>> collectedByChat
     ) throws MessagingException {
         folder.open(Folder.READ_ONLY);
         int total = folder.getMessageCount();
@@ -283,7 +394,7 @@ public class EmailConnector extends AbstractMessengerConnector {
             String body = extractText(msg);
             String subject = msg.getSubject();
 
-            ExternalMessage extMsg = new ExternalMessage(
+            ExternalMessageDto extMsg = new ExternalMessageDto(
                     extId,
                     senderId,
                     senderName,
@@ -297,7 +408,7 @@ public class EmailConnector extends AbstractMessengerConnector {
             );
 
             for (String chatLower : matchedChats) {
-                Map<String, ExternalMessage> chatMap = collectedByChat.get(chatLower);
+                Map<String, ExternalMessageDto> chatMap = collectedByChat.get(chatLower);
                 if (chatMap != null) {
                     chatMap.putIfAbsent(extId, extMsg);
                 }
@@ -336,7 +447,7 @@ public class EmailConnector extends AbstractMessengerConnector {
 
     @Override
     public String sendMessage(
-            ConnectedAccount account,
+            ConnectorAccountContext account,
             String externalChatId,
             String subject,
             String body,
@@ -371,7 +482,7 @@ public class EmailConnector extends AbstractMessengerConnector {
 
     @Override
     public String sendAttachment(
-            ConnectedAccount account,
+            ConnectorAccountContext account,
             String externalChatId,
             Path filePath,
             String fileName,

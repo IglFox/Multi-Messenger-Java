@@ -51,6 +51,15 @@ public class Chat {
     @Column(name = "last_seen_at")
     private Instant lastSeenAt;
 
+    @Column(name = "history_sync_cursor", length = 255)
+    private String historySyncCursor;
+
+    @Column(name = "history_fully_synced", nullable = false)
+    private boolean historyFullySynced = false;
+
+    @Column(name = "last_synced_at")
+    private Instant lastSyncedAt;
+
     protected Chat() {
     }
 
@@ -119,5 +128,29 @@ public class Chat {
 
     public void setLastSeenAt(Instant lastSeenAt) {
         this.lastSeenAt = lastSeenAt;
+    }
+
+    public String getHistorySyncCursor() {
+        return historySyncCursor;
+    }
+
+    public void setHistorySyncCursor(String historySyncCursor) {
+        this.historySyncCursor = historySyncCursor;
+    }
+
+    public boolean isHistoryFullySynced() {
+        return historyFullySynced;
+    }
+
+    public void setHistoryFullySynced(boolean historyFullySynced) {
+        this.historyFullySynced = historyFullySynced;
+    }
+
+    public Instant getLastSyncedAt() {
+        return lastSyncedAt;
+    }
+
+    public void setLastSyncedAt(Instant lastSyncedAt) {
+        this.lastSyncedAt = lastSyncedAt;
     }
 }

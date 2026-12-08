@@ -16,7 +16,9 @@ public record ChatDto(
         Instant lastMessageAt,
         String avatarUrl,
         PresenceStatus presenceStatus,
-        Instant lastSeenAt
+        Instant lastSeenAt,
+        boolean historyFullySynced,
+        Instant lastSyncedAt
 ) {
     public static ChatDto from(Chat chat) {
         String avatarUrl = (chat.getAvatarPath() != null && !chat.getAvatarPath().isBlank())
@@ -31,7 +33,9 @@ public record ChatDto(
                 chat.getLastMessageAt(),
                 avatarUrl,
                 chat.getPresenceStatus(),
-                chat.getLastSeenAt()
+                chat.getLastSeenAt(),
+                chat.isHistoryFullySynced(),
+                chat.getLastSyncedAt()
         );
     }
 }

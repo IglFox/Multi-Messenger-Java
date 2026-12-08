@@ -2,6 +2,8 @@ package ru.net.messenger.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -10,8 +12,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.connector.MessengerConnector;
-import ru.net.messenger.connector.MessengerConnector.ExternalChat;
-import ru.net.messenger.connector.MessengerConnector.ExternalMessage;
+import ru.net.messenger.connector.capability.HistoryLoader;
+import ru.net.messenger.connector.model.ConnectorAccountContext;
+import ru.net.messenger.connector.model.ExternalChatDto;
+import ru.net.messenger.connector.model.ExternalMessageDto;
+import ru.net.messenger.connector.model.LoadHistoryCommand;
 import ru.net.messenger.domain.Chat;
 import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.enums.ProviderType;
@@ -37,23 +42,37 @@ public class ChatService {
 
     private final ChatRepository chatRepository;
     private final ConnectedAccountRepository accountRepository;
-    private final MessageService messageService;
+    private final IngestionService ingestionService;
     private final ConnectorRegistry connectorRegistry;
     private final TransactionTemplate transactionTemplate;
+    private final boolean backgroundBackfillEnabled;
     private final Set<Long> activeBackfills = ConcurrentHashMap.newKeySet();
 
     public ChatService(
             ChatRepository chatRepository,
             ConnectedAccountRepository accountRepository,
-            MessageService messageService,
+            IngestionService ingestionService,
             ConnectorRegistry connectorRegistry,
             TransactionTemplate transactionTemplate
     ) {
+        this(chatRepository, accountRepository, ingestionService, connectorRegistry, transactionTemplate, false);
+    }
+
+    @Autowired
+    public ChatService(
+            ChatRepository chatRepository,
+            ConnectedAccountRepository accountRepository,
+            IngestionService ingestionService,
+            ConnectorRegistry connectorRegistry,
+            TransactionTemplate transactionTemplate,
+            @Value("${app.sync.background-backfill.enabled:false}") boolean backgroundBackfillEnabled
+    ) {
         this.chatRepository = chatRepository;
         this.accountRepository = accountRepository;
-        this.messageService = messageService;
+        this.ingestionService = ingestionService;
         this.connectorRegistry = connectorRegistry;
         this.transactionTemplate = transactionTemplate;
+        this.backgroundBackfillEnabled = backgroundBackfillEnabled;
     }
 
     @Transactional(readOnly = true)
@@ -84,33 +103,43 @@ public class ChatService {
             return acc;
         });
 
+        ConnectorAccountContext accountContext = JpaActiveAccountProvider.toContext(account);
         MessengerConnector connector = connectorRegistry.getRequired(account.getProvider());
-        List<ExternalChat> externalChats = connector.syncChats(account);
-        List<String> topChatIds = externalChats.stream()
-                .limit(INITIAL_SYNC_CHATS)
-                .map(ExternalChat::externalChatId)
-                .toList();
-        Map<String, List<ExternalMessage>> messagesByChat = connector.fetchMessagesForChats(account, topChatIds, INITIAL_SYNC_LIMIT);
+        List<ExternalChatDto> externalChats = connector.syncChats(accountContext);
+        boolean isTelegram = account.getProvider() == ProviderType.TELEGRAM;
+        Map<String, List<ExternalMessageDto>> messagesByChat = Map.of();
+        if (!isTelegram) {
+            List<String> topChatIds = externalChats.stream()
+                    .limit(INITIAL_SYNC_CHATS)
+                    .map(ExternalChatDto::externalChatId)
+                    .toList();
+            messagesByChat = connector.fetchMessagesForChats(accountContext, topChatIds, INITIAL_SYNC_LIMIT);
+        }
 
-        for (ExternalChat ext : externalChats) {
+        for (ExternalChatDto ext : externalChats) {
             Chat savedChat = upsertChat(account, ext);
             if (savedChat == null) {
                 continue;
             }
-            messageService.saveSyncedMessages(savedChat, messagesByChat.getOrDefault(ext.externalChatId(), List.of()));
+            if (!isTelegram) {
+                ingestionService.ingestHistoryBatch(account.getId(), savedChat.getId(),
+                        messagesByChat.getOrDefault(ext.externalChatId(), List.of()));
+            }
         }
 
         try {
-            healPlaceholderChatTitles(account, connector);
+            healPlaceholderChatTitles(accountContext, connector);
         } catch (Exception e) {
             log.debug("Placeholder title healing failed for account {}: {}", account.getId(), e.getMessage());
         }
-        startBackgroundBackfill(account, connector, externalChats.stream().limit(INITIAL_SYNC_CHATS).toList());
+        if (!isTelegram) {
+            startBackgroundBackfill(accountContext, externalChats.stream().limit(INITIAL_SYNC_CHATS).toList());
+        }
     }
 
-    private void healPlaceholderChatTitles(ConnectedAccount account, MessengerConnector connector) {
+    private void healPlaceholderChatTitles(ConnectorAccountContext account, MessengerConnector connector) {
         List<Chat> broken = transactionTemplate.execute(status ->
-                chatRepository.findAllByConnectedAccountIdAndTitleStartingWith(account.getId(), "Telegram #")
+                chatRepository.findAllByConnectedAccountIdAndTitleStartingWith(account.accountId(), "Telegram #")
         );
         if (broken == null || broken.isEmpty()) {
             return;
@@ -133,14 +162,20 @@ public class ChatService {
     }
 
     private void startBackgroundBackfill(
-            ConnectedAccount account,
-            MessengerConnector connector,
-            List<ExternalChat> externalChats
+            ConnectorAccountContext account,
+            List<ExternalChatDto> externalChats
     ) {
-        if (externalChats == null || externalChats.isEmpty()) {
+        if (!backgroundBackfillEnabled || externalChats == null || externalChats.isEmpty()) {
             return;
         }
-        if (!activeBackfills.add(account.getId())) {
+        if (account.rateLimitUntil() != null && java.time.Instant.now().isBefore(account.rateLimitUntil())) {
+            return;
+        }
+        HistoryLoader historyLoader = connectorRegistry.findHistoryLoader(account.provider()).orElse(null);
+        if (historyLoader == null) {
+            return;
+        }
+        if (!activeBackfills.add(account.accountId())) {
             return;
         }
         Thread.startVirtualThread(() -> {
@@ -149,51 +184,45 @@ public class ChatService {
                     if (i > 0) {
                         Thread.sleep(BACKFILL_DELAY_MS);
                     }
-                    ExternalChat ext = externalChats.get(i);
+                    ExternalChatDto ext = externalChats.get(i);
                     Chat savedChat = transactionTemplate.execute(status ->
-                            chatRepository.findByConnectedAccountIdAndExternalChatId(account.getId(), ext.externalChatId())
+                            chatRepository.findByConnectedAccountIdAndExternalChatId(account.accountId(), ext.externalChatId())
                                     .orElse(null)
                     );
                     if (savedChat == null) {
                         continue;
                     }
-                    backfillSingleChat(account, connector, savedChat);
+                    backfillSingleChat(account, historyLoader, savedChat);
                 }
             } catch (Exception e) {
-                log.debug("Background backfill stopped for account {}: {}", account.getId(), e.getMessage());
+                log.debug("Background backfill stopped for account {}: {}", account.accountId(), e.getMessage());
             } finally {
-                activeBackfills.remove(account.getId());
+                activeBackfills.remove(account.accountId());
             }
         });
     }
 
-    private void backfillSingleChat(ConnectedAccount account, MessengerConnector connector, Chat chat) {
+    private void backfillSingleChat(ConnectorAccountContext account, HistoryLoader historyLoader, Chat chat) {
         String cursor = null;
         int totalFetched = 0;
         while (totalFetched < BACKFILL_MAX_PER_CHAT) {
-            Boolean stillExists = transactionTemplate.execute(status -> accountRepository.existsById(account.getId()));
+            Boolean stillExists = transactionTemplate.execute(status -> accountRepository.existsById(account.accountId()));
             if (!Boolean.TRUE.equals(stillExists)) {
                 break;
             }
-            List<ExternalMessage> batch = connector.fetchMessagesBefore(
+            var page = historyLoader.loadHistoryBefore(
                     account,
-                    chat.getExternalChatId(),
-                    cursor,
-                    BACKFILL_PAGE_SIZE
+                    new LoadHistoryCommand(chat.getExternalChatId(), cursor, BACKFILL_PAGE_SIZE)
             );
+            List<ExternalMessageDto> batch = page.messages();
             if (batch == null || batch.isEmpty()) {
                 break;
             }
-            messageService.saveSyncedMessages(chat, batch);
+            ingestionService.ingestHistoryBatch(account.accountId(), chat.getId(), batch);
             totalFetched += batch.size();
 
-            String nextCursor = batch.stream()
-                    .filter(m -> m.externalMessageId() != null && !m.externalMessageId().isBlank())
-                    .min(Comparator.comparing(ExternalMessage::sentAt, Comparator.nullsLast(Comparator.naturalOrder())))
-                    .map(ExternalMessage::externalMessageId)
-                    .orElse(null);
-
-            if (nextCursor == null || nextCursor.equals(cursor) || batch.size() < BACKFILL_PAGE_SIZE) {
+            String nextCursor = page.nextCursor();
+            if (page.fullySynced() || nextCursor == null || nextCursor.equals(cursor) || batch.size() < BACKFILL_PAGE_SIZE) {
                 break;
             }
             cursor = nextCursor;
@@ -206,7 +235,7 @@ public class ChatService {
         }
     }
 
-    private Chat upsertChat(ConnectedAccount account, ExternalChat ext) {
+    private Chat upsertChat(ConnectedAccount account, ExternalChatDto ext) {
         try {
             return transactionTemplate.execute(status -> saveOrUpdateChat(account, ext));
         } catch (DataIntegrityViolationException e) {
@@ -214,7 +243,7 @@ public class ChatService {
         }
     }
 
-    private Chat saveOrUpdateChat(ConnectedAccount account, ExternalChat ext) {
+    private Chat saveOrUpdateChat(ConnectedAccount account, ExternalChatDto ext) {
         Chat chat = chatRepository
                 .findByConnectedAccountIdAndExternalChatId(account.getId(), ext.externalChatId())
                 .orElseGet(() -> new Chat(account, ext.externalChatId(), ext.type(), ext.title()));

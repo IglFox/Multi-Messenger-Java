@@ -15,7 +15,7 @@ class ConnectorRegistryTest {
     @Test
     void findAndGetRequired_registeredProvider_returnsConnector() {
         MessengerConnector telegram = mock(MessengerConnector.class);
-        when(telegram.provider()).thenReturn(ProviderType.TELEGRAM);
+        when(telegram.providerType()).thenReturn(ProviderType.TELEGRAM);
 
         ConnectorRegistry registry = new ConnectorRegistry(List.of(telegram));
 

@@ -15,9 +15,12 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import ru.net.messenger.connector.ConnectorRegistry;
-import ru.net.messenger.connector.IncomingMessageEvent;
 import ru.net.messenger.connector.MessengerConnector;
-import ru.net.messenger.connector.MessengerConnector.ExternalMessage;
+import ru.net.messenger.connector.capability.MessageSender;
+import ru.net.messenger.connector.event.ConnectorEvent;
+import ru.net.messenger.connector.model.ConnectorAccountContext;
+import ru.net.messenger.connector.model.ExternalMessageDto;
+import ru.net.messenger.connector.model.IngestionSource;
 import ru.net.messenger.domain.Chat;
 import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.Message;
@@ -55,6 +58,7 @@ class MessageServiceTest {
     @Mock RealtimeEventService realtimeEventService;
     @Mock TransactionTemplate transactionTemplate;
     @Mock MessengerConnector connector;
+    @Mock MessageSender messageSender;
 
     @InjectMocks MessageService messageService;
 
@@ -91,7 +95,8 @@ class MessageServiceTest {
     void sendMessage_validText_dispatchesSavesAndNotifies() {
         when(chatRepository.findByIdAndConnectedAccountUserId(50L, 1L)).thenReturn(Optional.of(chat));
         when(connectorRegistry.getRequired(ProviderType.TELEGRAM)).thenReturn(connector);
-        when(connector.sendMessage(account, "101", null, "hello", null)).thenReturn("ext-777");
+        when(connectorRegistry.getRequiredMessageSender(ProviderType.TELEGRAM)).thenReturn(messageSender);
+        when(messageSender.sendMessage(any(ConnectorAccountContext.class), eq("101"), isNull(), eq("hello"), isNull())).thenReturn("ext-777");
         when(messageRepository.findByChatIdAndExternalMessageId(50L, "ext-777")).thenReturn(Optional.empty());
         when(messageRepository.save(any(Message.class))).thenAnswer(inv -> {
             Message m = inv.getArgument(0);
@@ -115,7 +120,8 @@ class MessageServiceTest {
 
         when(chatRepository.findByIdAndConnectedAccountUserId(50L, 1L)).thenReturn(Optional.of(chat));
         when(connectorRegistry.getRequired(ProviderType.TELEGRAM)).thenReturn(connector);
-        when(connector.sendMessage(account, "101", null, "hello", null)).thenReturn("ext-777");
+        when(connectorRegistry.getRequiredMessageSender(ProviderType.TELEGRAM)).thenReturn(messageSender);
+        when(messageSender.sendMessage(any(ConnectorAccountContext.class), eq("101"), isNull(), eq("hello"), isNull())).thenReturn("ext-777");
         when(messageRepository.findByChatIdAndExternalMessageId(50L, "ext-777")).thenReturn(Optional.of(existing));
         when(attachmentRepository.findAllByMessageIdIn(List.of(900L))).thenReturn(List.of());
 
@@ -149,7 +155,8 @@ class MessageServiceTest {
         when(messageRepository.findById(300L)).thenReturn(Optional.of(original));
         when(chatRepository.findByIdAndConnectedAccountUserId(50L, 1L)).thenReturn(Optional.of(chat));
         when(connectorRegistry.getRequired(ProviderType.TELEGRAM)).thenReturn(connector);
-        when(connector.sendMessage(eq(account), eq("101"), eq("Subj"),
+        when(connectorRegistry.getRequiredMessageSender(ProviderType.TELEGRAM)).thenReturn(messageSender);
+        when(messageSender.sendMessage(any(ConnectorAccountContext.class), eq("101"), eq("Subj"),
                 eq("[Переслано из TELEGRAM]\nOriginal text"), isNull())).thenReturn("ext-301");
         when(messageRepository.findByChatIdAndExternalMessageId(50L, "ext-301")).thenReturn(Optional.empty());
         when(messageRepository.save(any(Message.class))).thenAnswer(inv -> {
@@ -162,30 +169,5 @@ class MessageServiceTest {
 
         assertEquals(301L, forwarded.id());
         assertEquals("[Переслано из TELEGRAM]\nOriginal text", forwarded.body());
-    }
-
-    @Test
-    void onIncomingMessage_savesNewMessageAndNotifiesUser() {
-        when(accountRepository.findById(10L)).thenReturn(Optional.of(account));
-        when(chatRepository.findByConnectedAccountIdAndExternalChatId(10L, "101")).thenReturn(Optional.of(chat));
-        when(chatRepository.findById(50L)).thenReturn(Optional.of(chat));
-        when(chatMemberRepository.findByChatIdAndExternalUserId(50L, "u1")).thenReturn(Optional.empty());
-        when(chatMemberRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(messageRepository.findByChatIdAndExternalMessageId(50L, "in-1")).thenReturn(Optional.empty());
-        when(messageRepository.save(any(Message.class))).thenAnswer(inv -> {
-            Message m = inv.getArgument(0);
-            ReflectionTestUtils.setField(m, "id", 801L);
-            return m;
-        });
-
-        ExternalMessage ext = new ExternalMessage(
-                "in-1", "u1", "Ivan", null, "ping", MessageDirection.INCOMING, Instant.now()
-        );
-        messageService.onIncomingMessage(new IncomingMessageEvent(10L, "101", "Ivan", ChatType.PRIVATE, ext));
-
-        verify(messageRepository).save(any(Message.class));
-        verify(realtimeEventService).notifyNewMessage(eq(1L), argThat(dto ->
-                dto.id().equals(801L) && "ping".equals(dto.body())
-        ));
     }
 }

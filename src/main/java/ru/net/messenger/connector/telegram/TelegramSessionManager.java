@@ -17,15 +17,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
-import ru.net.messenger.domain.ConnectedAccount;
+import ru.net.messenger.connector.event.ConnectorEvent;
+import ru.net.messenger.connector.event.ConnectorEventSink;
+import ru.net.messenger.connector.model.ConnectorAccountContext;
+import ru.net.messenger.connector.model.ExternalChatDto;
 import ru.net.messenger.domain.enums.AccountStatus;
-import ru.net.messenger.domain.enums.PresenceStatus;
-import ru.net.messenger.domain.enums.ProviderType;
-import ru.net.messenger.repo.ChatRepository;
-import ru.net.messenger.repo.ConnectedAccountRepository;
-import ru.net.messenger.service.RealtimeEventService;
 
 import java.nio.file.Path;
 import java.util.Map;
@@ -47,11 +44,9 @@ public class TelegramSessionManager {
     private final String apiHash;
     private final Path sessionsRoot;
     private final boolean useTestDc;
-    private final ConnectedAccountRepository accountRepository;
-    private final ChatRepository chatRepository;
     private final TelegramMapper mapper;
-    private final RealtimeEventService realtimeEventService;
-    private final TransactionTemplate transactionTemplate;
+    private final TelegramRateLimitGuard rateLimitGuard;
+    private final ConnectorEventSink eventSink;
 
     private final Map<Long, SimpleTelegramClient> activeClients = new ConcurrentHashMap<>();
     private final Map<Long, CompletableFuture<Void>> readyFutures = new ConcurrentHashMap<>();
@@ -62,46 +57,44 @@ public class TelegramSessionManager {
     private volatile SimpleTelegramClientFactory clientFactory;
 
     public TelegramSessionManager(
-            ConnectedAccountRepository accountRepository,
-            ChatRepository chatRepository,
             TelegramMapper mapper,
-            RealtimeEventService realtimeEventService,
-            TransactionTemplate transactionTemplate,
+            TelegramRateLimitGuard rateLimitGuard,
+            ConnectorEventSink eventSink,
             @Value("${app.telegram.api-id}") int apiId,
             @Value("${app.telegram.api-hash}") String apiHash,
             @Value("${app.telegram.sessions-dir}") String sessionsDir,
             @Value("${app.telegram.use-test-dc:false}") boolean useTestDc
     ) {
-        this.accountRepository = accountRepository;
-        this.chatRepository = chatRepository;
         this.mapper = mapper;
-        this.realtimeEventService = realtimeEventService;
-        this.transactionTemplate = transactionTemplate;
+        this.rateLimitGuard = rateLimitGuard;
+        this.eventSink = eventSink;
         this.apiId = apiId;
         this.apiHash = apiHash;
         this.sessionsRoot = Path.of(sessionsDir);
         this.useTestDc = useTestDc;
     }
 
-    public void startLogin(ConnectedAccount account, String phone, BiConsumer<Long, TdApi.Message> onNewMessage) {
-        disconnect(account.getId());
+    public void startLogin(ConnectorAccountContext account, String phone, BiConsumer<Long, TdApi.Message> onNewMessage) {
+        rateLimitGuard.initializeFromAccount(account);
+        disconnect(account.accountId());
         activeClients.computeIfAbsent(
-                account.getId(),
-                id -> ensureClientStarted(account, phone, onNewMessage)
+                account.accountId(),
+                id -> ensureClientStarted(account, phone, onNewMessage, true)
         );
     }
 
-    public SimpleTelegramClient getOrRestoreClient(ConnectedAccount account, BiConsumer<Long, TdApi.Message> onNewMessage) {
+    public SimpleTelegramClient getOrRestoreClient(ConnectorAccountContext account, BiConsumer<Long, TdApi.Message> onNewMessage) {
+        rateLimitGuard.initializeFromAccount(account);
         SimpleTelegramClient client = activeClients.computeIfAbsent(
-                account.getId(),
-                id -> ensureClientStarted(account, account.getAccountIdentifier(), onNewMessage)
+                account.accountId(),
+                id -> ensureClientStarted(account, account.accountIdentifier(), onNewMessage, false)
         );
-        CompletableFuture<Void> ready = readyFutures.get(account.getId());
+        CompletableFuture<Void> ready = readyFutures.get(account.accountId());
         if (ready != null && !ready.isDone()) {
             try {
                 ready.get(15, TimeUnit.SECONDS);
             } catch (Exception e) {
-                disconnect(account.getId());
+                disconnect(account.accountId());
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Telegram session is not ready yet", e);
             }
         }
@@ -149,9 +142,10 @@ public class TelegramSessionManager {
     }
 
     private SimpleTelegramClient ensureClientStarted(
-            ConnectedAccount account,
+            ConnectorAccountContext account,
             String phone,
-            BiConsumer<Long, TdApi.Message> onNewMessage
+            BiConsumer<Long, TdApi.Message> onNewMessage,
+            boolean initialLogin
     ) {
         if (apiId <= 0 || apiHash == null || apiHash.isBlank()) {
             throw new ResponseStatusException(
@@ -161,17 +155,20 @@ public class TelegramSessionManager {
         }
 
         SimpleTelegramClientFactory factory = getFactory();
-        Path sessionDir = account.getSessionPath() != null
-                ? Path.of(account.getSessionPath())
-                : sessionsRoot.resolve("user-" + account.getUser().getId()).resolve("acc-" + account.getId());
+        Path sessionDir = account.sessionPath() != null
+                ? Path.of(account.sessionPath())
+                : sessionsRoot.resolve("user-" + account.userId()).resolve("acc-" + account.accountId());
 
         TDLibSettings settings = TDLibSettings.create(new APIToken(apiId, apiHash));
         settings.setUseTestDatacenter(useTestDc);
         settings.setDatabaseDirectoryPath(sessionDir.resolve("data"));
         settings.setDownloadedFilesDirectoryPath(sessionDir.resolve("downloads"));
+        settings.setChatInfoDatabaseEnabled(true);
+        settings.setMessageDatabaseEnabled(true);
+        settings.setFileDatabaseEnabled(true);
 
         SimpleTelegramClientBuilder builder = factory.builder(settings);
-        Long accountId = account.getId();
+        Long accountId = account.accountId();
         CompletableFuture<Void> readyFuture = new CompletableFuture<>();
         readyFutures.put(accountId, readyFuture);
 
@@ -179,18 +176,29 @@ public class TelegramSessionManager {
         builder.addUpdateHandler(TdApi.UpdateAuthorizationState.class, update -> {
             if (update.authorizationState instanceof TdApi.AuthorizationStateReady) {
                 readyFuture.complete(null);
-                updateAccountStatus(accountId, AccountStatus.ACTIVE);
+                Thread.startVirtualThread(() -> {
+                    updateAccountStatus(accountId, AccountStatus.ACTIVE);
+                    if (initialLogin && !rateLimitGuard.isBlocked(accountId)) {
+                        SimpleTelegramClient active = activeClients.get(accountId);
+                        if (active != null) {
+                            loadInitialChatsBounded(accountId, active);
+                        }
+                    }
+                });
             } else if (update.authorizationState instanceof TdApi.AuthorizationStateClosed
                     || update.authorizationState instanceof TdApi.AuthorizationStateClosing) {
                 readyFuture.completeExceptionally(new IllegalStateException("Telegram session closed"));
-                readyFutures.remove(accountId, readyFuture);
-                activeClients.remove(accountId);
-                pendingCodes.remove(accountId);
-                pendingPasswords.remove(accountId);
+                if (readyFutures.remove(accountId, readyFuture)) {
+                    activeClients.remove(accountId);
+                    pendingCodes.remove(accountId);
+                    pendingPasswords.remove(accountId);
+                }
             }
         });
-        builder.addUpdateHandler(TdApi.UpdateNewMessage.class, update -> onNewMessage.accept(accountId, update.message));
-        builder.addUpdateHandler(TdApi.UpdateUserStatus.class, update -> handleUserStatusUpdate(accountId, update));
+        builder.addUpdateHandler(TdApi.UpdateNewMessage.class, update ->
+                Thread.startVirtualThread(() -> onNewMessage.accept(accountId, update.message)));
+        builder.addUpdateHandler(TdApi.UpdateUserStatus.class, update ->
+                Thread.startVirtualThread(() -> handleUserStatusUpdate(accountId, update)));
         builder.addUpdateHandler(TdApi.UpdateUser.class, update -> {
             if (update.user != null) {
                 mapper.invalidateUser(update.user.id);
@@ -198,7 +206,7 @@ public class TelegramSessionManager {
         });
         builder.addUpdateHandler(TdApi.UpdateChatTitle.class, update -> {
             mapper.invalidateChatMeta(update.chatId);
-            handleChatTitleUpdate(accountId, update.chatId, update.title);
+            Thread.startVirtualThread(() -> handleChatTitleUpdate(accountId, update.chatId, update.title));
         });
 
         try {
@@ -208,6 +216,22 @@ public class TelegramSessionManager {
             pendingCodes.remove(accountId);
             pendingPasswords.remove(accountId);
             throw e;
+        }
+    }
+
+    private void loadInitialChatsBounded(Long accountId, SimpleTelegramClient client) {
+        try (TelegramRateLimitGuard.Permit ignored = rateLimitGuard.acquireHistoryPermit(accountId)) {
+            client.send(new TdApi.LoadChats(new TdApi.ChatListMain(), 50))
+                    .get(15, TimeUnit.SECONDS);
+            log.info("Initial bounded LoadChats(50) completed for account {}", accountId);
+        } catch (TelegramRateLimitGuard.TelegramRateLimitedException e) {
+            log.debug("Skipping initial LoadChats for account {}: {}", accountId, e.getMessage());
+        } catch (Exception e) {
+            if (rateLimitGuard.isRateLimitError(e)) {
+                rateLimitGuard.recordRateLimit(accountId, e);
+            } else {
+                log.debug("Initial LoadChats failed for account {}: {}", accountId, e.getMessage());
+            }
         }
     }
 
@@ -233,62 +257,26 @@ public class TelegramSessionManager {
             return;
         }
         TelegramMapper.PresenceInfo presence = mapper.mapUserStatus(update.status);
-        try {
-            var updated = transactionTemplate.execute(tx ->
-                    chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, String.valueOf(update.userId))
-                            .map(chat -> {
-                                chat.setPresenceStatus(presence.status());
-                                if (presence.lastSeenAt() != null) {
-                                    chat.setLastSeenAt(presence.lastSeenAt());
-                                }
-                                chatRepository.save(chat);
-                                return new Object[]{chat.getId(), chat.getConnectedAccount().getUser().getId(), chat.getLastSeenAt()};
-                            })
-                            .orElse(null)
-            );
-            if (updated != null) {
-                realtimeEventService.notifyPresence(
-                        (Long) updated[1],
-                        (Long) updated[0],
-                        presence.status(),
-                        (java.time.Instant) updated[2]
-                );
-            }
-        } catch (Exception e) {
-            log.debug("Failed to handle Telegram status update for user {}: {}", update.userId, e.getMessage());
-        }
+        eventSink.publish(new ConnectorEvent.PresenceUpdatedEvent(
+                accountId,
+                String.valueOf(update.userId),
+                presence.status(),
+                presence.lastSeenAt()
+        ));
     }
 
     private void handleChatTitleUpdate(Long accountId, long chatId, String title) {
         if (title == null || title.isBlank()) {
             return;
         }
-        try {
-            transactionTemplate.executeWithoutResult(tx ->
-                    chatRepository.findByConnectedAccountIdAndExternalChatId(accountId, String.valueOf(chatId))
-                            .ifPresent(chat -> {
-                                chat.setTitle(title);
-                                chatRepository.save(chat);
-                            })
-            );
-        } catch (Exception e) {
-            log.debug("Failed to update Telegram chat title {}: {}", chatId, e.getMessage());
-        }
+        eventSink.publish(new ConnectorEvent.ChatUpsertedEvent(
+                accountId,
+                new ExternalChatDto(String.valueOf(chatId), null, title, null)
+        ));
     }
 
     private void updateAccountStatus(Long accountId, AccountStatus status) {
-        try {
-            Long userId = transactionTemplate.execute(tx -> accountRepository.findById(accountId).map(acc -> {
-                acc.setStatus(status);
-                accountRepository.save(acc);
-                return acc.getUser().getId();
-            }).orElse(null));
-            if (userId != null) {
-                realtimeEventService.notifyAccountStatus(userId, accountId, ProviderType.TELEGRAM, status);
-            }
-        } catch (Exception e) {
-            log.warn("Failed to update Telegram account {} status to {}: {}", accountId, status, e.getMessage());
-        }
+        eventSink.publish(new ConnectorEvent.AccountStatusChangedEvent(accountId, status));
     }
 
     @PreDestroy
@@ -323,7 +311,7 @@ public class TelegramSessionManager {
         public CompletableFuture<String> onParameterRequest(InputParameter parameter, ParameterInfo parameterInfo) {
             return switch (parameter) {
                 case ASK_CODE -> {
-                    updateAccountStatus(accountId, AccountStatus.WAIT_CODE);
+                    Thread.startVirtualThread(() -> updateAccountStatus(accountId, AccountStatus.WAIT_CODE));
                     CompletableFuture<String> future = new CompletableFuture<String>()
                             .orTimeout(5, TimeUnit.MINUTES)
                             .whenComplete((val, ex) -> {
@@ -336,7 +324,7 @@ public class TelegramSessionManager {
                     yield future;
                 }
                 case ASK_PASSWORD -> {
-                    updateAccountStatus(accountId, AccountStatus.WAIT_PASSWORD);
+                    Thread.startVirtualThread(() -> updateAccountStatus(accountId, AccountStatus.WAIT_PASSWORD));
                     CompletableFuture<String> future = new CompletableFuture<String>()
                             .orTimeout(5, TimeUnit.MINUTES)
                             .whenComplete((val, ex) -> {

@@ -23,6 +23,7 @@ Spring Boot runtime configuration and database migration resources for the `mult
   - `spring.jpa`: `show-sql: false`, `properties.hibernate.format_sql: true`
   - `app.security.allow-private-hosts`: `true`
   - `app.jwt.secret` & `app.encryption.key`: fallback dev Base64 keys
+- `application-local.yml.example`: Example template for the `local` Spring profile (local datasource, Telegram API credentials, and dev overrides).
 - `db`: [./db/EGM.md](./db/EGM.md) - Database schema migration resources.
 
 ## Invariants

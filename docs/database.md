@@ -6,6 +6,7 @@
 - [V3__constraints_and_indexes.sql](../src/main/resources/db/migration/V3__constraints_and_indexes.sql) — уникальный индекс `uq_messages_chat_external_id` для идемпотентности.
 - [V4__message_replies.sql](../src/main/resources/db/migration/V4__message_replies.sql) — поля тредов и ответов (`reply_to_external_id`, `thread_root_external_id`, `reply_preview`).
 - [V5__avatars_and_presence.sql](../src/main/resources/db/migration/V5__avatars_and_presence.sql) — локальные пути аватарок (`avatar_path`) и статусы присутствия (`presence_status`, `last_seen_at`).
+- [V6__sync_state_and_rate_limits.sql](../src/main/resources/db/migration/V6__sync_state_and_rate_limits.sql) — персистентный таймер ограничений провайдера (`rate_limit_until`, `rate_limit_reason`) и курсоры ленивой синхронизации истории (`history_sync_cursor`, `history_fully_synced`, `last_synced_at`).
 
 ## Таблицы и связи
 
@@ -16,9 +17,10 @@
    - `encrypted_credentials`: зашифрованные AES-256-GCM токены/пароли приложений
    - `session_path`: путь к локальной сессии TDLib
    - `status`: `PENDING`, `WAIT_CODE`, `WAIT_PASSWORD`, `ACTIVE`, `ERROR`, `DISCONNECTED`
+   - `rate_limit_until`, `rate_limit_reason`: персистентная пауза при получении `429` (`FLOOD_WAIT`) от провайдера
    - Уникальный ключ: `(user_id, provider, account_identifier)`.
 3. **`chats`** (`connected_account_id` → `connected_accounts.id`, `ON DELETE CASCADE`) — единые чаты, каналы и почтовые треды:
-   - `external_chat_id`, `type` (`PRIVATE` | `GROUP` | `EMAIL_THREAD`), `title`, `last_message_at`, `avatar_path`, `presence_status` (`ONLINE` | `OFFLINE` | `AWAY` | `DND` | `RECENTLY` | `UNKNOWN`), `last_seen_at`.
+   - `external_chat_id`, `type` (`PRIVATE` | `GROUP` | `EMAIL_THREAD`), `title`, `last_message_at`, `avatar_path`, `presence_status` (`ONLINE` | `OFFLINE` | `AWAY` | `DND` | `RECENTLY` | `UNKNOWN`), `last_seen_at`, `history_sync_cursor`, `history_fully_synced`, `last_synced_at`.
    - Уникальный ключ: `(connected_account_id, external_chat_id)`.
 4. **`chat_members`** (`chat_id` → `chats.id`, `ON DELETE CASCADE`) — участники и собеседники (`external_user_id`, `display_name`, `contact_handle`, `avatar_path`).
 5. **`messages`** (`chat_id` → `chats.id`, `sender_member_id` → `chat_members.id`) — сообщения и письма (`external_message_id`, `reply_to_external_id`, `thread_root_external_id`, `reply_preview`, `subject`, `body`, `direction`: `INCOMING`/`OUTGOING`, `sent_at`).

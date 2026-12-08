@@ -13,8 +13,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.connector.MessengerConnector;
-import ru.net.messenger.connector.MessengerConnector.ExternalChat;
-import ru.net.messenger.connector.MessengerConnector.ExternalMessage;
+import ru.net.messenger.connector.model.ConnectorAccountContext;
+import ru.net.messenger.connector.model.ExternalChatDto;
+import ru.net.messenger.connector.model.ExternalMessageDto;
 import ru.net.messenger.domain.Chat;
 import ru.net.messenger.domain.ConnectedAccount;
 import ru.net.messenger.domain.User;
@@ -38,12 +39,12 @@ class ChatServiceTest {
 
     @Mock ChatRepository chatRepository;
     @Mock ConnectedAccountRepository accountRepository;
-    @Mock MessageService messageService;
+    @Mock IngestionService ingestionService;
     @Mock ConnectorRegistry connectorRegistry;
     @Mock TransactionTemplate transactionTemplate;
     @Mock MessengerConnector connector;
 
-    @InjectMocks ChatService chatService;
+    private ChatService chatService;
 
     private User user;
     private ConnectedAccount tgAccount;
@@ -51,6 +52,8 @@ class ChatServiceTest {
 
     @BeforeEach
     void setup() {
+        chatService = new ChatService(
+                chatRepository, accountRepository, ingestionService, connectorRegistry, transactionTemplate);
         user = new User("alice", "alice@example.com", "hash");
         ReflectionTestUtils.setField(user, "id", 1L);
 
@@ -92,14 +95,12 @@ class ChatServiceTest {
     }
 
     @Test
-    void syncAccountChats_syncsChatsAndMessages() {
+    void syncAccountChats_telegram_syncsOnlyChatsWithoutFetchingHistory() {
         when(accountRepository.findByIdAndUserId(10L, 1L)).thenReturn(Optional.of(tgAccount));
         when(connectorRegistry.getRequired(ProviderType.TELEGRAM)).thenReturn(connector);
 
-        ExternalChat extChat = new ExternalChat("101", ChatType.PRIVATE, "Ivan", Instant.now(), null, null, null);
-        when(connector.syncChats(tgAccount)).thenReturn(List.of(extChat));
-        when(connector.fetchMessagesForChats(eq(tgAccount), eq(List.of("101")), anyInt()))
-                .thenReturn(Map.<String, List<ExternalMessage>>of("101", List.of()));
+        ExternalChatDto extChat = new ExternalChatDto("101", ChatType.PRIVATE, "Ivan", Instant.now(), null, null, null);
+        when(connector.syncChats(any(ConnectorAccountContext.class))).thenReturn(List.of(extChat));
 
         when(chatRepository.findByConnectedAccountIdAndExternalChatId(10L, "101")).thenReturn(Optional.empty());
         when(chatRepository.save(any(Chat.class))).thenAnswer(inv -> {
@@ -112,8 +113,34 @@ class ChatServiceTest {
 
         chatService.syncAccountChats(1L, 10L);
 
-        verify(connector).syncChats(tgAccount);
-        verify(connector).fetchMessagesForChats(tgAccount, List.of("101"), 15);
-        verify(messageService).saveSyncedMessages(argThat(c -> "Ivan".equals(c.getTitle())), eq(List.of()));
+        verify(connector).syncChats(any(ConnectorAccountContext.class));
+        verify(connector, never()).fetchMessagesForChats(any(), anyList(), anyInt());
+        verifyNoInteractions(ingestionService);
+    }
+
+    @Test
+    void syncAccountChats_mattermost_syncsChatsAndMessages() {
+        when(accountRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(mmAccount));
+        when(connectorRegistry.getRequired(ProviderType.MATTERMOST)).thenReturn(connector);
+
+        ExternalChatDto extChat = new ExternalChatDto("202", ChatType.GROUP, "MM", Instant.now(), null, null, null);
+        when(connector.syncChats(any(ConnectorAccountContext.class))).thenReturn(List.of(extChat));
+        when(connector.fetchMessagesForChats(any(ConnectorAccountContext.class), eq(List.of("202")), anyInt()))
+                .thenReturn(Map.<String, List<ExternalMessageDto>>of("202", List.of()));
+
+        when(chatRepository.findByConnectedAccountIdAndExternalChatId(20L, "202")).thenReturn(Optional.empty());
+        when(chatRepository.save(any(Chat.class))).thenAnswer(inv -> {
+            Chat c = inv.getArgument(0);
+            ReflectionTestUtils.setField(c, "id", 51L);
+            return c;
+        });
+        when(chatRepository.findAllByConnectedAccountIdAndTitleStartingWith(20L, "Telegram #"))
+                .thenReturn(List.of());
+
+        chatService.syncAccountChats(1L, 20L);
+
+        verify(connector).syncChats(any(ConnectorAccountContext.class));
+        verify(connector).fetchMessagesForChats(any(ConnectorAccountContext.class), eq(List.of("202")), eq(15));
+        verify(ingestionService).ingestHistoryBatch(eq(20L), eq(51L), eq(List.of()));
     }
 }

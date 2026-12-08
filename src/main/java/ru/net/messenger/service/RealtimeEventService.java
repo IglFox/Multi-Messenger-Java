@@ -39,6 +39,25 @@ public class RealtimeEventService {
         );
     }
 
+    public void notifyAccountRateLimited(
+            Long userId,
+            Long accountId,
+            ProviderType provider,
+            AccountStatus status,
+            Instant rateLimitUntil,
+            String reason
+    ) {
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("accountId", accountId);
+        payload.put("provider", provider.name());
+        if (status != null) {
+            payload.put("status", status.name());
+        }
+        payload.put("rateLimitUntil", rateLimitUntil);
+        payload.put("rateLimitReason", reason);
+        messagingTemplate.convertAndSendToUser(userId.toString(), "/queue/accounts", payload);
+    }
+
     public void notifyPresence(Long userId, Long chatId, PresenceStatus status, Instant lastSeenAt) {
         Map<String, Object> payload = new HashMap<>();
         payload.put("chatId", chatId);

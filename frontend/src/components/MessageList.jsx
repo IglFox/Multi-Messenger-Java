@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Forward, Mail, MessageSquareText, Reply } from 'lucide-react';
 import { Avatar } from './ui/avatar.jsx';
 import { Badge } from './ui/badge.jsx';
@@ -75,6 +75,9 @@ export default function MessageList({
   messages,
   hasMore = false,
   isLoadingMore = false,
+  historyFullySynced = false,
+  rateLimitUntil = null,
+  autoLoadBlocked = false,
   onLoadMore,
   chatTitle,
   chatType,
@@ -85,7 +88,13 @@ export default function MessageList({
   onAuthError,
   activeThreadId,
 }) {
+  const containerRef = useRef(null);
   const endRef = useRef(null);
+  const scrollDebounceRef = useRef(null);
+  const suppressScrollRef = useRef(false);
+  const prevScrollRef = useRef({ height: 0, firstId: null, lastId: null, chatId: null });
+  const loadStateRef = useRef({ hasMore, isLoadingMore, historyFullySynced, rateLimitUntil, autoLoadBlocked, onLoadMore });
+  loadStateRef.current = { hasMore, isLoadingMore, historyFullySynced, rateLimitUntil, autoLoadBlocked, onLoadMore };
   const [expandedEmails, setExpandedEmails] = useState({});
   const [emailHeights, setEmailHeights] = useState({});
 
@@ -110,9 +119,54 @@ export default function MessageList({
 <body>${html}</body>
 </html>`;
 
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const firstId = messages[0]?.id ?? null;
+    const lastId = messages[messages.length - 1]?.id ?? null;
+    const prev = prevScrollRef.current;
+
+    if (prev.chatId === chatId && prev.firstId && firstId && prev.firstId !== firstId && el.scrollHeight > prev.height) {
+      suppressScrollRef.current = true;
+      el.scrollTop += el.scrollHeight - prev.height;
+      requestAnimationFrame(() => {
+        suppressScrollRef.current = false;
+      });
+    } else if (prev.chatId !== chatId || (prev.lastId !== lastId && prev.firstId === firstId)) {
+      endRef.current?.scrollIntoView({ behavior: prev.chatId === chatId ? 'smooth' : 'auto' });
+    }
+
+    prevScrollRef.current = { height: el.scrollHeight, firstId, lastId, chatId };
+  }, [chatId, messages]);
+
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatId, messages[messages.length - 1]?.id]);
+    return () => {
+      if (scrollDebounceRef.current) {
+        clearTimeout(scrollDebounceRef.current);
+      }
+    };
+  }, [chatId]);
+
+  const handleScroll = () => {
+    if (suppressScrollRef.current) return;
+    const el = containerRef.current;
+    const state = loadStateRef.current;
+    if (!el || !state.hasMore || !state.onLoadMore || state.isLoadingMore || state.historyFullySynced || state.rateLimitUntil || state.autoLoadBlocked) {
+      return;
+    }
+    if (el.scrollTop <= 150) {
+      if (scrollDebounceRef.current) {
+        clearTimeout(scrollDebounceRef.current);
+      }
+      scrollDebounceRef.current = setTimeout(() => {
+        scrollDebounceRef.current = null;
+        const latest = loadStateRef.current;
+        if (latest.hasMore && latest.onLoadMore && !latest.isLoadingMore && !latest.historyFullySynced && !latest.rateLimitUntil && !latest.autoLoadBlocked) {
+          latest.onLoadMore();
+        }
+      }, 300);
+    }
+  };
 
   // Group thread replies by threadRootExternalId and hide them from the main channel feed
   const rootExtIds = new Set();
@@ -137,8 +191,8 @@ export default function MessageList({
   );
 
   return (
-    <div className="flex-1 overflow-y-auto py-4">
-      {hasMore && onLoadMore && (
+    <div ref={containerRef} onScroll={handleScroll} className="flex-1 overflow-y-auto py-4">
+      {hasMore && onLoadMore && !rateLimitUntil && (
         <div className="flex justify-center pb-3">
           <button
             type="button"
@@ -146,7 +200,7 @@ export default function MessageList({
             onClick={onLoadMore}
             className="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50"
           >
-            {isLoadingMore ? 'Загрузка...' : 'Загрузить более ранние'}
+            {isLoadingMore ? 'Загрузка...' : 'Загрузить более ранние сообщения'}
           </button>
         </div>
       )}

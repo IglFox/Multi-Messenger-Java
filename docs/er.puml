@@ -20,6 +20,8 @@ entity "connected_accounts" {
   encrypted_credentials : text
   session_path : varchar(255)
   * status : varchar(30)
+  rate_limit_until : timestamptz
+  rate_limit_reason : varchar(255)
   * created_at : timestamptz
 }
 
@@ -31,6 +33,9 @@ entity "chats" {
   * type : varchar(20)
   * title : varchar(255)
   last_message_at : timestamptz
+  history_sync_cursor : varchar(255)
+  * history_fully_synced : boolean
+  last_synced_at : timestamptz
 }
 
 entity "chat_members" {

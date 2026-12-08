@@ -45,6 +45,14 @@ app:
     api-hash: ${TELEGRAM_API_HASH:}
     sessions-dir: ./tdlib-sessions
     use-test-dc: ${TELEGRAM_USE_TEST_DC:false}
+    history-min-interval-ms: ${TELEGRAM_HISTORY_MIN_INTERVAL_MS:2000}
+    download-min-interval-ms: ${TELEGRAM_DOWNLOAD_MIN_INTERVAL_MS:500}
+  sync:
+    background-backfill:
+      enabled: ${APP_SYNC_BACKGROUND_BACKFILL_ENABLED:false}
+  email:
+    poll:
+      enabled: ${APP_EMAIL_POLL_ENABLED:false}
   storage:
     uploads-dir: ./uploads
 
