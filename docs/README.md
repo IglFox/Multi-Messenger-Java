@@ -22,6 +22,7 @@
 - [ADR-010](./decisions/ADR-010-avatars-mutable-names-and-presence.md) — локальное кэширование аватарок, обновление имён (TTL + `ensureMember`) и live-статусы (`/user/queue/presence`).
 - [ADR-011](./decisions/ADR-011-docker-single-origin-and-lazy-telegram-avatars.md) — multi-stage Docker (Single-Origin SPA, `linux_amd64_gnu_ssl3`, `.env` + named volumes) и ленивая фоновая синхронизация аватарок Telegram с circuit-breaker.
 - [ADR-012](./decisions/ADR-012-tdlib-rate-limit-guard-and-lazy-history.md) — персистентный `TelegramRateLimitGuard` (миграция `V6`), изоляция `connector/` (Capability Pattern), `IngestionService`, `HistorySyncService` и ленивая история.
+- [ADR-013](./decisions/ADR-013-clean-connector-base-and-capabilities.md) — чистая база слоя коннекторов (`ConnectorCapabilities`, `prepareSessionPath`, `isPlaceholderTitle` и устранение утечек провайдеров из `service/` и `repo/`).
 
 ## Диаграммы
 
