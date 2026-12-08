@@ -11,6 +11,7 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.connector.event.ConnectorEvent;
+import ru.net.messenger.connector.model.ExternalAttachmentDto;
 import ru.net.messenger.connector.model.ExternalMessageDto;
 import ru.net.messenger.connector.model.IngestionSource;
 import ru.net.messenger.domain.Chat;
@@ -22,12 +23,14 @@ import ru.net.messenger.domain.enums.AccountStatus;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.MessageDirection;
 import ru.net.messenger.domain.enums.ProviderType;
+import ru.net.messenger.dto.AttachmentDto;
 import ru.net.messenger.dto.MessageDto;
 import ru.net.messenger.repo.ChatMemberRepository;
 import ru.net.messenger.repo.ChatRepository;
 import ru.net.messenger.repo.ConnectedAccountRepository;
 import ru.net.messenger.repo.MessageRepository;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -129,6 +132,37 @@ class IngestionServiceTest {
         assertEquals(2, saved.size());
         verify(messageRepository, times(2)).save(any(Message.class));
         verifyNoInteractions(realtimeEventService);
+    }
+
+    @Test
+    void ingestHistoryBatch_persistsAttachmentsAndAttachesToReturnedDtos() {
+        when(chatRepository.findById(50L)).thenReturn(Optional.of(chat));
+        when(chatMemberRepository.findByChatIdAndExternalUserId(50L, "u1"))
+                .thenReturn(Optional.of(new ChatMember(chat, "u1", "Ivan", null)));
+        when(messageRepository.findByChatIdAndExternalMessageId(eq(50L), anyString())).thenReturn(Optional.empty());
+        when(messageRepository.save(any(Message.class))).thenAnswer(inv -> {
+            Message m = inv.getArgument(0);
+            ReflectionTestUtils.setField(m, "id", 901L);
+            return m;
+        });
+
+        Path voicePath = Path.of("C:/tdlib-cache/voice_901.ogg");
+        AttachmentDto storedAtt = new AttachmentDto(15L, 901L, "voice_901.ogg", "audio/ogg", 1234L, "/api/files/15");
+        when(fileService.storeLocalAttachment(901L, voicePath, "voice_901.ogg", "audio/ogg"))
+                .thenReturn(storedAtt);
+
+        ExternalMessageDto ext = new ExternalMessageDto(
+                "m-voice", "u1", "Ivan", null, "", MessageDirection.INCOMING, Instant.ofEpochSecond(300),
+                null, null, null, null,
+                List.of(new ExternalAttachmentDto(voicePath, "voice_901.ogg", "audio/ogg"))
+        );
+
+        List<MessageDto> saved = ingestionService.ingestHistoryBatch(10L, 50L, List.of(ext));
+
+        assertEquals(1, saved.size());
+        assertEquals(1, saved.get(0).attachments().size());
+        assertEquals(15L, saved.get(0).attachments().get(0).id());
+        verify(fileService).storeLocalAttachment(901L, voicePath, "voice_901.ogg", "audio/ogg");
     }
 
     @Test

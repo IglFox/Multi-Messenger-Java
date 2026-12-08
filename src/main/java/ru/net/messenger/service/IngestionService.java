@@ -9,6 +9,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import ru.net.messenger.connector.ConnectorRegistry;
 import ru.net.messenger.connector.event.ConnectorEvent;
 import ru.net.messenger.connector.model.ExternalChatDto;
+import ru.net.messenger.connector.model.ExternalAttachmentDto;
 import ru.net.messenger.connector.model.ExternalMessageDto;
 import ru.net.messenger.connector.model.IngestionSource;
 import ru.net.messenger.domain.Attachment;
@@ -239,22 +240,7 @@ public class IngestionService {
                             event.attachmentMimeType()
                     );
                     if (attDto != null) {
-                        finalDto = new MessageDto(
-                                finalDto.id(),
-                                finalDto.chatId(),
-                                finalDto.externalMessageId(),
-                                finalDto.provider(),
-                                finalDto.senderName(),
-                                finalDto.senderAvatarUrl(),
-                                finalDto.subject(),
-                                finalDto.body(),
-                                finalDto.direction(),
-                                finalDto.sentAt(),
-                                finalDto.replyToExternalId(),
-                                finalDto.threadRootExternalId(),
-                                finalDto.replyPreview(),
-                                List.of(attDto)
-                        );
+                        finalDto = withAttachments(finalDto, List.of(attDto));
                     }
                 } catch (Exception attEx) {
                     log.warn("Failed to store incoming attachment for message {}: {}", finalDto.id(), attEx.getMessage());
@@ -290,14 +276,14 @@ public class IngestionService {
                 .toList();
 
         try {
-            List<MessageDto> result = transactionTemplate.execute(status -> {
+            List<SavedHistoryItem> persistedItems = transactionTemplate.execute(status -> {
                 Chat chat = chatRepository.findById(chatId).orElse(null);
                 if (chat == null) {
                     return List.of();
                 }
                 ProviderType provider = chat.getConnectedAccount() != null ? chat.getConnectedAccount().getProvider() : null;
                 Map<String, ChatMember> memberCache = new HashMap<>();
-                List<MessageDto> savedDtos = new ArrayList<>();
+                List<SavedHistoryItem> savedItems = new ArrayList<>();
                 Instant maxTimestamp = chat.getLastMessageAt();
 
                 for (ExternalMessageDto extMsg : sortedMessages) {
@@ -345,15 +331,22 @@ public class IngestionService {
                     if (maxTimestamp == null || timestamp.isAfter(maxTimestamp)) {
                         maxTimestamp = timestamp;
                     }
-                    savedDtos.add(MessageDto.from(saved));
+                    savedItems.add(new SavedHistoryItem(MessageDto.from(saved), extMsg.attachments()));
                 }
 
                 if (maxTimestamp != null && !maxTimestamp.equals(chat.getLastMessageAt())) {
                     chat.setLastMessageAt(maxTimestamp);
                 }
-                return savedDtos;
+                return savedItems;
             });
-            return result != null ? result : List.of();
+            if (persistedItems == null || persistedItems.isEmpty()) {
+                return List.of();
+            }
+            List<MessageDto> result = new ArrayList<>(persistedItems.size());
+            for (SavedHistoryItem item : persistedItems) {
+                result.add(storeHistoryAttachments(item.dto(), item.attachments()));
+            }
+            return result;
         } catch (DataIntegrityViolationException e) {
             log.debug("Concurrent duplicate during ingestHistoryBatch for chat {}, falling back to per-message upsert", chatId);
             return ingestHistoryPerMessageFallback(chatId, sortedMessages);
@@ -400,13 +393,63 @@ public class IngestionService {
                     return MessageDto.from(saved);
                 });
                 if (dto != null) {
-                    savedDtos.add(dto);
+                    savedDtos.add(storeHistoryAttachments(dto, extMsg.attachments()));
                 }
             } catch (DataIntegrityViolationException ignored) {
                 // Сообщение уже вставлено параллельным потоком
             }
         }
         return savedDtos;
+    }
+
+    private MessageDto storeHistoryAttachments(MessageDto dto, List<ExternalAttachmentDto> attachments) {
+        if (dto == null || attachments == null || attachments.isEmpty()) {
+            return dto;
+        }
+        List<AttachmentDto> stored = new ArrayList<>();
+        for (ExternalAttachmentDto att : attachments) {
+            if (att == null || att.tempFilePath() == null) {
+                continue;
+            }
+            try {
+                AttachmentDto attDto = fileService.storeLocalAttachment(
+                        dto.id(),
+                        att.tempFilePath(),
+                        att.fileName(),
+                        att.mimeType()
+                );
+                if (attDto != null) {
+                    stored.add(attDto);
+                }
+            } catch (Exception attEx) {
+                log.warn("Failed to store history attachment for message {}: {}", dto.id(), attEx.getMessage());
+            }
+        }
+        return stored.isEmpty() ? dto : withAttachments(dto, stored);
+    }
+
+    private static MessageDto withAttachments(MessageDto dto, List<AttachmentDto> attachments) {
+        return new MessageDto(
+                dto.id(),
+                dto.chatId(),
+                dto.externalMessageId(),
+                dto.provider(),
+                dto.senderName(),
+                dto.senderAvatarUrl(),
+                dto.subject(),
+                dto.body(),
+                dto.direction(),
+                dto.sentAt(),
+                dto.replyToExternalId(),
+                dto.threadRootExternalId(),
+                dto.replyPreview(),
+                attachments,
+                dto.editedAt(),
+                dto.deletedAt()
+        );
+    }
+
+    private record SavedHistoryItem(MessageDto dto, List<ExternalAttachmentDto> attachments) {
     }
 
     public void onAccountRateLimited(ConnectorEvent.AccountRateLimitedEvent event) {

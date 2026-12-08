@@ -88,7 +88,7 @@ Multi-Messenger-Java/
 │   └── resources/
 │       ├── application.yml        # Конфигурация Spring, PostgreSQL, Flyway, JWT, TDLib
 │       ├── application-dev.yml    # Dev-профиль (localhost:5433, allow-private-hosts=true)
-│       └── db/migration/          # Миграции Flyway (V1–V5)
+│       └── db/migration/          # Миграции Flyway (V1–V8)
 ├── frontend/                      # React + Vite + Tailwind CSS v4 + @stomp/stompjs
 ├── docs/                          # Документация проекта и материалы для отчёта по ГОСТ
 │   ├── README.md                  # Оглавление документации
@@ -97,7 +97,7 @@ Multi-Messenger-Java/
 │   ├── use-cases.md               # Участники и 12 бизнес-процессов (UC-1…UC-12)
 │   ├── use-case.puml              # PlantUML Use Case диаграмма (12 сценариев)
 │   ├── er.puml                    # PlantUML ER-диаграмма (6 таблиц, V1–V5)
-│   ├── decisions/                 # Архитектурные решения (ADR-001…ADR-011)
+│   ├── decisions/                 # Архитектурные решения (ADR-001…ADR-017)
 │   ├── bpmn/                      # Схемы бизнес-процессов в нотации BPMN 2.0
 │   └── assets/                    # курсовая.PDF, uml_diagram.png, ви.png
 └── README.md
@@ -107,13 +107,67 @@ Multi-Messenger-Java/
 
 ## Быстрый старт
 
-### 1. Поднять PostgreSQL (и тестовый Mattermost)
+### Вариант 1. Запуск и обновление через Docker Compose (Single-Origin)
+
+`docker-compose.yml` поднимает PostgreSQL 16 (`postgres`, порт `5433:5432`), тестовый Mattermost (`mattermost`, порт `8065`) и само приложение (`app`, multi-stage сборка фронтенда и Java 21 backend в `Dockerfile`, порт `8080`). Данные БД, вложения и сессии TDLib сохраняются в Docker named volumes (`pg_data`, `uploads_data`, `tdlib_sessions`).
+
+#### 1. Подготовить `.env` в корне репозитория
+
+Создайте файл `.env` (подхватывается сервисом `app` через `env_file`) с ключами Telegram (`my.telegram.org`) и секретами:
+
+```dotenv
+SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/messenger
+SPRING_DATASOURCE_USERNAME=messenger
+SPRING_DATASOURCE_PASSWORD=messenger
+TELEGRAM_API_ID=123456
+TELEGRAM_API_HASH=your_api_hash
+JWT_SECRET=your_256bit_base64_secret
+APP_ENCRYPTION_KEY=your_32byte_aes_key
+```
+
+#### 2. Первый запуск
+
+```bash
+docker compose up -d --build
+```
+
+После старта приложение (React SPA + REST API + WebSocket `/ws`) доступно на `http://localhost:8080`, тестовый Mattermost — на `http://localhost:8065`. Миграции Flyway (`V1`–`V8`) применяются автоматически.
+
+#### 3. Обновление контейнера после изменений в коде
+
+Пересобрать и перезапустить только `app` (PostgreSQL, вложения и сессии TDLib в `volumes` сохраняются):
+
+```bash
+docker compose up -d --build app
+```
+
+При необходимости полной пересборки без кэша Docker:
+
+```bash
+docker compose build --no-cache app
+docker compose up -d app
+```
+
+#### 4. Логи и остановка
+
+```bash
+docker compose logs -f app
+docker compose down
+```
+
+> `docker compose down` не удаляет named volumes (`pg_data`, `uploads_data`, `tdlib_sessions`). Флаг `-v` удалит БД, загруженные файлы и сессии Telegram.
+
+---
+
+### Вариант 2. Локальный запуск для разработки (JDK 21 + Vite)
+
+#### 1. Поднять PostgreSQL (и тестовый Mattermost)
 
 ```bash
 docker compose up -d postgres mattermost
 ```
 
-### 2. Задать переменные окружения и запустить backend
+#### 2. Задать переменные окружения и запустить backend
 
 Требуются **JDK 21 LTS** и API-ключи Telegram (`my.telegram.org`):
 
@@ -126,10 +180,10 @@ export APP_ENCRYPTION_KEY=your_32byte_aes_key
 mvn spring-boot:run
 ```
 
-Backend стартует на `http://localhost:8080` (PostgreSQL в Docker слушает порт `5433`, тестовый Mattermost — `http://localhost:8065`). Миграции Flyway (`V1`–`V5`) применяются автоматически.
+Backend стартует на `http://localhost:8080` (PostgreSQL в Docker слушает порт `5433`, тестовый Mattermost — `http://localhost:8065`). Миграции Flyway (`V1`–`V8`) применяются автоматически.
 *(Работают REST API, вложения `/api/files`, WebSocket `/ws`, Telegram, Mattermost, Email и React-фронтенд `frontend/`.)*
 
-### 3. Запустить frontend
+#### 3. Запустить frontend
 
 ```bash
 cd frontend

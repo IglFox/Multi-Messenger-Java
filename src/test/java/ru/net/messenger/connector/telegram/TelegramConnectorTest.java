@@ -11,6 +11,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import ru.net.messenger.connector.event.ConnectorEvent;
 import ru.net.messenger.connector.event.ConnectorEventSink;
 import ru.net.messenger.connector.model.ConnectorAccountContext;
+import ru.net.messenger.connector.model.ExternalAttachmentDto;
 import ru.net.messenger.connector.model.ExternalChatDto;
 import ru.net.messenger.connector.model.ExternalMessageDto;
 import ru.net.messenger.connector.model.HistoryPageResult;
@@ -22,6 +23,7 @@ import ru.net.messenger.service.CryptoService;
 import ru.net.messenger.service.FileService;
 
 import org.springframework.web.server.ResponseStatusException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -313,6 +315,77 @@ class TelegramConnectorTest {
         HistoryPageResult second = connector.loadHistoryBefore(account, new LoadHistoryCommand("101", "400", 50));
         assertEquals(HistoryPageResult.Status.RATE_LIMITED, second.status());
         verify(client, times(1)).send(argThat((TdApi.GetChatHistory r) -> !r.onlyLocal));
+    }
+
+    @Test
+    void loadHistoryPage_uncachedVoiceAttachment_downloadsFileAndAttachesToDto() {
+        TdApi.Message m1 = new TdApi.Message();
+        m1.id = 600L;
+        m1.date = 1_700_000_000;
+        TdApi.Messages local = new TdApi.Messages();
+        local.messages = new TdApi.Message[]{m1};
+
+        TdApi.File remoteFile = new TdApi.File();
+        remoteFile.id = 77;
+        remoteFile.size = 12345;
+        remoteFile.local = new TdApi.LocalFile();
+        remoteFile.local.isDownloadingCompleted = false;
+
+        TdApi.File downloadedFile = new TdApi.File();
+        downloadedFile.id = 77;
+        downloadedFile.local = new TdApi.LocalFile();
+        downloadedFile.local.isDownloadingCompleted = true;
+        downloadedFile.local.path = "C:/tdlib-cache/voice_600.ogg";
+
+        when(client.send(any(TdApi.GetChatHistory.class))).thenReturn(CompletableFuture.completedFuture(local));
+        when(client.send(any(TdApi.DownloadFile.class))).thenReturn(CompletableFuture.completedFuture(downloadedFile));
+        when(mapper.extractTdContent(m1)).thenReturn(
+                new TelegramMapper.ExtractedTdContent("", remoteFile, "voice_600.ogg", "audio/ogg"));
+        when(mapper.toExternalMessage(eq(client), eq(m1), any(), anyList())).thenAnswer(inv -> {
+            List<ExternalAttachmentDto> atts = inv.getArgument(3);
+            return new ExternalMessageDto("600", "u1", "User", null, "", MessageDirection.INCOMING,
+                    java.time.Instant.ofEpochSecond(1_700_000_000L), null, null, null, null, atts);
+        });
+
+        HistoryPageResult page = connector.loadHistoryBefore(account, new LoadHistoryCommand("101", null, 50));
+
+        assertEquals(1, page.messages().size());
+        assertEquals(1, page.messages().get(0).attachments().size());
+        assertEquals(Path.of("C:/tdlib-cache/voice_600.ogg"), page.messages().get(0).attachments().get(0).tempFilePath());
+        assertEquals("voice_600.ogg", page.messages().get(0).attachments().get(0).fileName());
+        verify(client).send(argThat((TdApi.Function<?> f) ->
+                f instanceof TdApi.DownloadFile r && r.fileId == 77 && r.synchronous));
+    }
+
+    @Test
+    void loadHistoryPage_cachedPhotoAttachment_usesLocalPathWithoutDownloadCall() {
+        TdApi.Message m1 = new TdApi.Message();
+        m1.id = 601L;
+        m1.date = 1_700_000_000;
+        TdApi.Messages local = new TdApi.Messages();
+        local.messages = new TdApi.Message[]{m1};
+
+        TdApi.File cachedFile = new TdApi.File();
+        cachedFile.id = 88;
+        cachedFile.local = new TdApi.LocalFile();
+        cachedFile.local.isDownloadingCompleted = true;
+        cachedFile.local.path = "C:/tdlib-cache/photo_601.jpg";
+
+        when(client.send(any(TdApi.GetChatHistory.class))).thenReturn(CompletableFuture.completedFuture(local));
+        when(mapper.extractTdContent(m1)).thenReturn(
+                new TelegramMapper.ExtractedTdContent("", cachedFile, "photo_601.jpg", "image/jpeg"));
+        when(mapper.toExternalMessage(eq(client), eq(m1), any(), anyList())).thenAnswer(inv -> {
+            List<ExternalAttachmentDto> atts = inv.getArgument(3);
+            return new ExternalMessageDto("601", "u1", "User", null, "", MessageDirection.INCOMING,
+                    java.time.Instant.ofEpochSecond(1_700_000_000L), null, null, null, null, atts);
+        });
+
+        HistoryPageResult page = connector.loadHistoryBefore(account, new LoadHistoryCommand("101", null, 50));
+
+        assertEquals(1, page.messages().size());
+        assertEquals(1, page.messages().get(0).attachments().size());
+        assertEquals(Path.of("C:/tdlib-cache/photo_601.jpg"), page.messages().get(0).attachments().get(0).tempFilePath());
+        verify(client, never()).send(any(TdApi.DownloadFile.class));
     }
 
     private void stubChatsList(long... chatIds) {

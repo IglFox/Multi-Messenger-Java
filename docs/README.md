@@ -26,6 +26,7 @@
 - [ADR-014](./decisions/ADR-014-browser-driven-self-presence.md) — управление собственным онлайн-статусом по активности вкладки (`SelfPresenceService`, `SelfPresenceUpdater`, миграция `V7`) и сосуществование с родными клиентами.
 - [ADR-015](./decisions/ADR-015-frontend-scroll-media-preview-and-composer-focus.md) — оптимизация скролла ленты, клиентский LRU-кэш медиа (`mediaCache.js`), предпросмотр картинок, плеер ГС (`VoicePlayer.jsx`) и сохранение фокуса ввода.
 - [ADR-016](./decisions/ADR-016-message-lifecycle-and-read-state.md) — жизненный цикл сообщений (редактирование, soft-delete с очисткой `./uploads`), watermarks прочтения и capability-флаги (`V8`).
+- [ADR-017](./decisions/ADR-017-telegram-history-attachment-sync.md) — последовательная загрузка вложений Telegram при синхронизации истории под `TelegramRateLimitGuard`.
 
 ## Диаграммы
 

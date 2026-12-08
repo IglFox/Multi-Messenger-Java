@@ -21,6 +21,7 @@ import ru.net.messenger.connector.capability.SelfPresenceUpdater;
 import ru.net.messenger.connector.event.ConnectorEvent;
 import ru.net.messenger.connector.event.ConnectorEventSink;
 import ru.net.messenger.connector.model.ConnectorAccountContext;
+import ru.net.messenger.connector.model.ExternalAttachmentDto;
 import ru.net.messenger.connector.model.ExternalChatDto;
 import ru.net.messenger.connector.model.ExternalMessageDto;
 import ru.net.messenger.connector.model.HistoryPageResult;
@@ -61,6 +62,7 @@ public class TelegramConnector extends AbstractMessengerConnector
 
     private static final ConnectorCapabilities CAPABILITIES =
             new ConnectorCapabilities(true, false, false, true);
+    private static final long MAX_ATTACHMENT_BYTES = 10L * 1024 * 1024;
 
     private final TelegramSessionManager sessionManager;
     private final TelegramMapper mapper;
@@ -257,7 +259,7 @@ public class TelegramConnector extends AbstractMessengerConnector
                 TdApi.Messages local = client.send(
                         new TdApi.GetChatHistory(chatId, 0L, 0, Math.clamp(limitPerChat, 1, 100), true)
                 ).get(5, TimeUnit.SECONDS);
-                result.put(chatIdStr, mapMessages(client, local, 0L).messages());
+                result.put(chatIdStr, mapMessages(account.accountId(), client, local, 0L).messages());
             } catch (Exception e) {
                 result.put(chatIdStr, List.of());
             }
@@ -298,7 +300,7 @@ public class TelegramConnector extends AbstractMessengerConnector
             TdApi.Messages localMessages = client.send(
                     new TdApi.GetChatHistory(chatId, fromMessageId, 0, localLimit, true)
             ).get(10, TimeUnit.SECONDS);
-            MappedBatch localBatch = mapMessages(client, localMessages, fromMessageId);
+            MappedBatch localBatch = mapMessages(accountId, client, localMessages, fromMessageId);
             if (!localBatch.messages().isEmpty()) {
                 log.debug("TDLib onlyLocal=true hit for account {} chat {} cursor {}: {} messages",
                         accountId, chatId, fromMessageId, localBatch.messages().size());
@@ -321,7 +323,7 @@ public class TelegramConnector extends AbstractMessengerConnector
                     new TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)
             ).get(15, TimeUnit.SECONDS);
 
-            MappedBatch remoteBatch = mapMessages(client, remoteMessages, fromMessageId);
+            MappedBatch remoteBatch = mapMessages(accountId, client, remoteMessages, fromMessageId);
             boolean rawEmpty = remoteMessages == null || remoteMessages.messages == null || remoteMessages.messages.length == 0;
             if (rawEmpty) {
                 log.info("TDLib network GetChatHistory returned 0 messages for account {} chat {} -> fullySynced=true",
@@ -349,7 +351,12 @@ public class TelegramConnector extends AbstractMessengerConnector
         }
     }
 
-    private MappedBatch mapMessages(SimpleTelegramClient client, TdApi.Messages tdMessages, long fromMessageId) {
+    private MappedBatch mapMessages(
+            Long accountId,
+            SimpleTelegramClient client,
+            TdApi.Messages tdMessages,
+            long fromMessageId
+    ) {
         if (tdMessages == null || tdMessages.messages == null || tdMessages.messages.length == 0) {
             return new MappedBatch(List.of(), null);
         }
@@ -366,9 +373,57 @@ public class TelegramConnector extends AbstractMessengerConnector
             if (extracted == null) {
                 continue;
             }
-            result.add(mapper.toExternalMessage(client, tdMsg, extracted));
+            Path downloadedPath = downloadAttachment(accountId, client, extracted.file(), tdMsg.id);
+            ExternalMessageDto dto = downloadedPath != null
+                    ? mapper.toExternalMessage(
+                            client,
+                            tdMsg,
+                            extracted,
+                            List.of(new ExternalAttachmentDto(downloadedPath, extracted.fileName(), extracted.mimeType()))
+                    )
+                    : mapper.toExternalMessage(client, tdMsg, extracted);
+            result.add(dto);
         }
         return new MappedBatch(result, minId);
+    }
+
+    private Path downloadAttachment(Long accountId, SimpleTelegramClient client, TdApi.File file, long messageId) {
+        if (file == null) {
+            return null;
+        }
+        if (file.local != null && file.local.isDownloadingCompleted
+                && file.local.path != null && !file.local.path.isBlank()) {
+            return Path.of(file.local.path);
+        }
+        long knownSize = file.size > 0 ? file.size : file.expectedSize;
+        if (knownSize > MAX_ATTACHMENT_BYTES) {
+            log.debug("Skipping Telegram attachment download for msg {}: size {} exceeds 10 MB limit", messageId, knownSize);
+            return null;
+        }
+        if (client == null || (accountId != null && rateLimitGuard.isBlocked(accountId))) {
+            return null;
+        }
+        try (TelegramRateLimitGuard.Permit ignored = rateLimitGuard.acquireDownloadPermit(accountId)) {
+            TdApi.File downloaded = client.send(
+                    new TdApi.DownloadFile(file.id, 1, 0, 0, true)
+            ).get(30, TimeUnit.SECONDS);
+            if (downloaded != null && downloaded.local != null
+                    && downloaded.local.isDownloadingCompleted
+                    && downloaded.local.path != null && !downloaded.local.path.isBlank()) {
+                return Path.of(downloaded.local.path);
+            }
+        } catch (TelegramRateLimitGuard.TelegramRateLimitedException e) {
+            log.debug("Skipping Telegram attachment download for rate-limited account {}", accountId);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            if (rateLimitGuard.isRateLimitError(e)) {
+                rateLimitGuard.recordRateLimit(accountId, e);
+            } else {
+                log.warn("Failed to download Telegram attachment for msg {}: {}", messageId, e.getMessage());
+            }
+        }
+        return null;
     }
 
     private record MappedBatch(List<ExternalMessageDto> messages, Long minMessageId) {
@@ -577,27 +632,7 @@ public class TelegramConnector extends AbstractMessengerConnector
         }
 
         Thread.startVirtualThread(() -> {
-            Path downloadedPath = null;
-            if (client != null && !rateLimitGuard.isBlocked(accountId)) {
-                try (TelegramRateLimitGuard.Permit ignored = rateLimitGuard.acquireDownloadPermit(accountId)) {
-                    TdApi.File downloaded = client.send(
-                            new TdApi.DownloadFile(extracted.file().id, 1, 0, 0, true)
-                    ).get(30, TimeUnit.SECONDS);
-                    if (downloaded != null && downloaded.local != null
-                            && downloaded.local.isDownloadingCompleted
-                            && downloaded.local.path != null && !downloaded.local.path.isBlank()) {
-                        downloadedPath = Path.of(downloaded.local.path);
-                    }
-                } catch (TelegramRateLimitGuard.TelegramRateLimitedException e) {
-                    log.debug("Skipping Telegram attachment download for rate-limited account {}", accountId);
-                } catch (Exception e) {
-                    if (rateLimitGuard.isRateLimitError(e)) {
-                        rateLimitGuard.recordRateLimit(accountId, e);
-                    } else {
-                        log.warn("Failed to download Telegram attachment for msg {}: {}", tdMsg.id, e.getMessage());
-                    }
-                }
-            }
+            Path downloadedPath = downloadAttachment(accountId, client, extracted.file(), tdMsg.id);
             eventSink.publish(new ConnectorEvent.MessageUpsertedEvent(
                     accountId,
                     String.valueOf(tdMsg.chatId),

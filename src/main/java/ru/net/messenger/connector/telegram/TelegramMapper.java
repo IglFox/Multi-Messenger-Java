@@ -5,6 +5,7 @@ import it.tdlight.jni.TdApi;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import ru.net.messenger.connector.model.ExternalAttachmentDto;
 import ru.net.messenger.connector.model.ExternalMessageDto;
 import ru.net.messenger.domain.enums.ChatType;
 import ru.net.messenger.domain.enums.MessageDirection;
@@ -14,6 +15,7 @@ import ru.net.messenger.service.FileService;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
@@ -182,6 +184,15 @@ public class TelegramMapper {
     }
 
     public ExternalMessageDto toExternalMessage(SimpleTelegramClient client, TdApi.Message tdMsg, ExtractedTdContent extracted) {
+        return toExternalMessage(client, tdMsg, extracted, List.of());
+    }
+
+    public ExternalMessageDto toExternalMessage(
+            SimpleTelegramClient client,
+            TdApi.Message tdMsg,
+            ExtractedTdContent extracted,
+            List<ExternalAttachmentDto> attachments
+    ) {
         MessageDirection direction = tdMsg.isOutgoing ? MessageDirection.OUTGOING : MessageDirection.INCOMING;
         String senderExtId = extractSenderExternalId(tdMsg.senderId);
         String senderName = resolveSenderName(client, tdMsg.senderId);
@@ -199,7 +210,9 @@ public class TelegramMapper {
                 java.time.Instant.ofEpochSecond(tdMsg.date),
                 replyToExtId,
                 null,
-                null
+                null,
+                null,
+                attachments
         );
     }
 
