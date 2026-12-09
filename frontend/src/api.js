@@ -36,7 +36,7 @@ async function request(path, options = {}) {
   if (res.status === 204) return null;
 
   const text = await res.text();
-  let data = null;
+  let data;
   try {
     data = text ? JSON.parse(text) : null;
   } catch {

@@ -4,8 +4,11 @@
 Defines optional capability marker interfaces and capability enum values implemented by `MessengerConnector` providers and queried via `ConnectorRegistry.getCapabilities(ProviderType)`.
 
 ## Interface
-- `[ConnectorCapability.java:ConnectorCapability]` - Enum of optional connector capabilities (`MESSAGE_SENDER`, `HISTORY_LOADER`, `PRESENCE_SUPPORT`, `AVATAR_SUPPORT`, `ATTACHMENT_LOADER`, `SELF_PRESENCE_UPDATER`)
+- `[ConnectorCapability.java:ConnectorCapability]` - Enum of optional connector capabilities (`MESSAGE_SENDER`, `MESSAGE_EDITOR`, `MESSAGE_DELETER`, `READ_STATE_UPDATER`, `HISTORY_LOADER`, `PRESENCE_SUPPORT`, `AVATAR_SUPPORT`, `ATTACHMENT_LOADER`, `SELF_PRESENCE_UPDATER`)
 - `[MessageSender.java:MessageSender]` - Outbound text and attachment sending (`sendMessage`, `sendAttachment`)
+- `[MessageEditor.java:MessageEditor]` - Outbound message editing (`editMessage`)
+- `[MessageDeleter.java:MessageDeleter]` - Message deletion (`deleteMessage`, `supportsRevokeForEveryone`)
+- `[ReadStateUpdater.java:ReadStateUpdater]` - Outgoing read-receipt / mark-as-read propagation (`markAsRead`)
 - `[HistoryLoader.java:HistoryLoader]` - Cursor-based paginated history backfill (`loadHistoryBefore`)
 - `[PresenceSupport.java:PresenceSupport]` - Peer presence refresh (`refreshPresence`)
 - `[AvatarSupport.java:AvatarSupport]` - Background avatar synchronization (`syncAvatars`)

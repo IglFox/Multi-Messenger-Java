@@ -5,7 +5,7 @@ Defines immutable, JPA-free data transfer records and enums exchanged between th
 
 ## Interface
 - `[ConnectorAccountContext.java:ConnectorAccountContext]` - Snapshot of connected account credentials, session path, and rate-limit state (`accountId`, `userId`, `provider`, `accountIdentifier`, `encryptedCredentials`, `sessionPath`, `rateLimitUntil`)
-- `[ExternalChatDto.java:ExternalChatDto]` - Provider chat metadata (`externalChatId`, `type`, `title`, `lastMessageAt`, `avatarPath`, `presenceStatus`, `lastSeenAt`)
+- `[ExternalChatDto.java:ExternalChatDto]` - Provider chat metadata (`externalChatId`, `type`, `title`, `lastMessageAt`, `avatarPath`, `presenceStatus`, `lastSeenAt`, `lastReadOutboxExternalId`, `lastReadInboxExternalId`, `unreadCount`)
 - `[ExternalMessageDto.java:ExternalMessageDto]` - Provider message payload with defensive-copied `attachments` list, reply/thread metadata, and `senderAvatarPath`
 - `[ExternalAttachmentDto.java:ExternalAttachmentDto]` - Temporary local attachment file reference (`tempFilePath`, `fileName`, `mimeType`)
 - `[LoadHistoryCommand.java:LoadHistoryCommand]` - Paginated history request (`externalChatId`, `cursor`, `limit`)

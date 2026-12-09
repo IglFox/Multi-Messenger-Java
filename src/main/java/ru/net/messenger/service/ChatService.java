@@ -341,17 +341,21 @@ public class ChatService {
         connectorRegistry.findReadStateUpdater(target.provider())
                 .ifPresent(updater -> updater.markAsRead(target.accountContext(), target.externalChatId(), lastReadExternalMessageId));
 
-        transactionTemplate.executeWithoutResult(status -> {
+        String effectiveInboxWatermark = transactionTemplate.execute(status -> {
             Chat chat = getOwnedChat(userId, chatId);
             chat.setUnreadCount(0);
-            if (lastReadExternalMessageId != null && !lastReadExternalMessageId.isBlank()) {
+            String advancedWatermark = null;
+            if (lastReadExternalMessageId != null && !lastReadExternalMessageId.isBlank()
+                    && IngestionService.shouldAdvanceWatermark(chat.getLastReadInboxExternalId(), lastReadExternalMessageId)) {
                 chat.setLastReadInboxExternalId(lastReadExternalMessageId);
+                advancedWatermark = lastReadExternalMessageId;
             }
             chatRepository.save(chat);
+            return advancedWatermark;
         });
 
         if (realtimeEventService != null) {
-            realtimeEventService.notifyChatReadState(userId, chatId, null, lastReadExternalMessageId, 0);
+            realtimeEventService.notifyChatReadState(userId, chatId, null, effectiveInboxWatermark, 0);
         }
     }
 

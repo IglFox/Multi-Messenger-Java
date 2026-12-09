@@ -179,16 +179,37 @@ public class EmailConnector extends AbstractMessengerConnector
             if (upperUid < 1L) {
                 return HistoryPageResult.success(List.of(), command.cursor(), true);
             }
-            long lowerUid = Math.max(1L, upperUid - batchSize + 1L);
-            Message[] messages = uidFolder.getMessagesByUID(lowerUid, upperUid);
-            long nextMinUid = lowerUid;
-            boolean reachedStart = lowerUid <= 1L;
 
-            fetchMessageMetadata(inbox, messages);
+            Message[] matched = inbox.search(new FromStringTerm(command.externalChatId()));
+            if (matched == null || matched.length == 0) {
+                return HistoryPageResult.success(List.of(), command.cursor(), true);
+            }
 
+            FetchProfile uidProfile = new FetchProfile();
+            uidProfile.add(UIDFolder.FetchProfileItem.UID);
+            inbox.fetch(matched, uidProfile);
+
+            List<Message> eligible = new ArrayList<>();
+            for (Message msg : matched) {
+                long uid = uidFolder.getUID(msg);
+                if (uid >= 1L && uid <= upperUid) {
+                    eligible.add(msg);
+                }
+            }
+            if (eligible.isEmpty()) {
+                return HistoryPageResult.success(List.of(), command.cursor(), true);
+            }
+
+            int startIdx = Math.max(0, eligible.size() - batchSize);
+            boolean reachedStart = startIdx == 0;
+            List<Message> page = eligible.subList(startIdx, eligible.size());
+            Message[] pageArray = page.toArray(Message[]::new);
+            fetchMessageMetadata(inbox, pageArray);
+
+            long nextMinUid = -1L;
             List<ExternalMessageDto> result = new ArrayList<>();
-            for (int i = messages.length - 1; i >= 0; i--) {
-                Message msg = messages[i];
+            for (int i = pageArray.length - 1; i >= 0; i--) {
+                Message msg = pageArray[i];
                 long uid = uidFolder.getUID(msg);
                 if (nextMinUid < 0 || uid < nextMinUid) {
                     nextMinUid = uid;

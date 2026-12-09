@@ -4,7 +4,7 @@
 Provides the unified asynchronous event contract (`ConnectorEvent`) and non-blocking per-account FIFO dispatcher (`ConnectorEventSink`) from connectors to the service layer (`IngestionService`).
 
 ## Interface
-- `[ConnectorEvent.java:ConnectorEvent]` - Sealed event hierarchy (`MessageUpsertedEvent`, `ChatUpsertedEvent`, `PresenceUpdatedEvent`, `AccountStatusChangedEvent`, `AccountRateLimitedEvent`, `SelfPresenceChangedEvent`)
+- `[ConnectorEvent.java:ConnectorEvent]` - Sealed event hierarchy (`MessageUpsertedEvent`, `MessageEditedEvent`, `MessageDeletedEvent`, `ChatUpsertedEvent`, `ChatReadStateUpdatedEvent`, `PresenceUpdatedEvent`, `AccountStatusChangedEvent`, `AccountRateLimitedEvent`, `SelfPresenceChangedEvent`)
 - `[ConnectorEventSink.java:ConnectorEventSink]` - Per-account `BlockingQueue` + virtual-thread FIFO dispatcher (`publish`, `shutdown`) publishing via `ApplicationEventPublisher`
 
 ## Invariants

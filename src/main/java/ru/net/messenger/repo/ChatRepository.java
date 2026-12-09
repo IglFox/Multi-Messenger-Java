@@ -30,6 +30,10 @@ public interface ChatRepository extends JpaRepository<Chat, Long> {
     Optional<Chat> findByIdAndConnectedAccountUserId(Long chatId, Long userId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE Chat c SET c.unreadCount = c.unreadCount + 1 WHERE c.id = :chatId")
+    int incrementUnreadCount(@Param("chatId") Long chatId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE Chat c
             SET c.historySyncCursor = :historySyncCursor,

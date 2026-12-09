@@ -8,8 +8,8 @@ Exposes REST API controllers for health checks, authentication, user management,
 - `[AuthController.java:AuthController]` - `/api/auth` (`POST /register`, `POST /login`, `GET /me`)
 - `[UserController.java:UserController]` - `/api/users` (`GET`, `POST`)
 - `[AccountController.java:AccountController]` - `/api/accounts` (`GET`, `POST /{provider}/connect`, `POST /{id}/auth-step`, `POST /{id}/sync`, `POST /presence`, `@MessageMapping("/presence")`, `PUT /{id}/presence`, `DELETE /{id}`)
-- `[ChatController.java:ChatController]` - `/api/chats` (`GET` with optional `provider`/`accountId` filters, `GET /{id}`, `GET /{id}/avatar`)
-- `[MessageController.java:MessageController]` - `/api` (`GET /chats/{chatId}/messages` with `before`/`limit`, `POST /chats/{chatId}/messages`, `POST /messages/{id}/forward`, `GET /messages/search`)
+- `[ChatController.java:ChatController]` - `/api/chats` (`GET` with optional `provider`/`accountId` filters, `GET /{id}`, `GET /{id}/avatar`, `POST /{id}/history/load`, `POST /{id}/read`)
+- `[MessageController.java:MessageController]` - `/api` (`GET /chats/{chatId}/messages` with `before`/`limit`, `POST /chats/{chatId}/messages`, `PATCH /messages/{id}`, `DELETE /messages/{id}`, `POST /messages/{id}/forward`, `GET /messages/search`)
 - `[FileController.java:FileController]` - `/api/files` (`POST` multipart upload, `GET /{id}` download, `GET /members/{id}/avatar`)
 
 ## Invariants

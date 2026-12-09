@@ -8,12 +8,15 @@ Defines immutable Java record DTOs for REST API requests, responses, and domain-
 - `[CreateUserRequest.java:CreateUserRequest]` - User registration request (`username`, `email`, `password`)
 - `[LoginRequest.java:LoginRequest]` - Login request (`login`, `password`)
 - `[UserDto.java:UserDto]` - Public user projection (`from(User)`)
-- `[AccountDto.java:AccountDto]` - Connected account projection (`from(ConnectedAccount)`)
-- `[ChatDto.java:ChatDto]` - Chat projection (`from(Chat)`, `from(Chat, String)` including optional `lastMessagePreview`)
-- `[MessageDto.java:MessageDto]` - Message projection (`from(Message)`, `from(Message, List<AttachmentDto>)`)
+- `[AccountDto.java:AccountDto]` - Connected account projection (`from(ConnectedAccount)`, `from(ConnectedAccount, ConnectorRegistry)` including `rateLimitUntil`, `rateLimitReason`, `presenceMode`, `selfPresence`, capability flags)
+- `[ChatDto.java:ChatDto]` - Chat projection (`from(Chat)`, `from(Chat, String)`, `from(Chat, String, ConnectorRegistry)` including `lastMessagePreview`, sync state, `lastReadOutboxExternalId`, `lastReadInboxExternalId`, `unreadCount`, and capability flags `supportsEdit`, `supportsDelete`, `supportsRevokeForEveryone`, `supportsOutgoingReadReceipts`)
+- `[MessageDto.java:MessageDto]` - Message projection (`from(Message)`, `from(Message, List<AttachmentDto>)` including `editedAt`, `deletedAt`)
 - `[AttachmentDto.java:AttachmentDto]` - Attachment projection (`from(Attachment)`)
 - `[SendMessageRequest.java:SendMessageRequest]` - Send message request (`body`, `subject`, `replyToMessageId`)
+- `[EditMessageRequest.java:EditMessageRequest]` - Edit message request (`body`)
 - `[ForwardMessageRequest.java:ForwardMessageRequest]` - Forward message request (`targetChatId`)
+- `[MarkChatReadRequest.java:MarkChatReadRequest]` - Mark-chat-read request (`lastReadExternalMessageId`)
+- `[HistoryLoadResponse.java:HistoryLoadResponse]` - History sync pagination response (`loadedCount`, `hasMore`, `status`, `retryAfterSeconds`)
 
 ## Invariants
 - `[UserDto.java:UserDto]`, `[AccountDto.java:AccountDto]` - Never expose `User.passwordHash` or `ConnectedAccount.encryptedCredentials`

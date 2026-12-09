@@ -112,7 +112,7 @@ public class AccountService {
             transactionTemplate.executeWithoutResult(tx -> accountRepository.deleteById(saved.getId()));
             throw e;
         }
-        return AccountDto.from(saved);
+        return AccountDto.from(saved, connectorRegistry);
     }
 
     public AccountDto submitAuthStep(Long userId, Long accountId, String step, String value) {
@@ -124,7 +124,7 @@ public class AccountService {
         });
         connectorRegistry.getRequired(account.getProvider())
                 .submitAuthStep(JpaActiveAccountProvider.toContext(account), step, value);
-        return AccountDto.from(account);
+        return AccountDto.from(account, connectorRegistry);
     }
 
     public static String aadContext(Long userId, ProviderType provider) {

@@ -94,6 +94,8 @@ public class MattermostConnector extends AbstractMessengerConnector
     private final ConcurrentHashMap<Long, Boolean> selfPresenceManual = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, Long> lastWsEventTimestamp = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, java.util.concurrent.atomic.AtomicReference<Instant>> rateLimitUntilByAccount = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, java.util.concurrent.ExecutorService> wsExecutors = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Integer> wsReconnectAttempts = new ConcurrentHashMap<>();
     private final ScheduledExecutorService statusPoller;
 
     @Autowired
@@ -186,7 +188,7 @@ public class MattermostConnector extends AbstractMessengerConnector
         activeCredentials.put(account.accountId(), creds);
         ensureWebSocketStarted(account.accountId(), creds);
 
-        JsonNode channels = getJson(creds, "/api/v4/users/me/channels");
+        JsonNode channels = getJson(creds, "/api/v4/users/me/channels", account.accountId());
         String myMmId = getOrFetchMmUserId(account.accountId(), creds);
         List<ExternalChatDto> result = new ArrayList<>();
         if (channels.isArray()) {
@@ -202,7 +204,7 @@ public class MattermostConnector extends AbstractMessengerConnector
                     }
                 }
             }
-            Map<String, PresenceStatus> peerStatuses = fetchUserStatuses(creds, dmPeerIds);
+            Map<String, PresenceStatus> peerStatuses = fetchUserStatuses(creds, dmPeerIds, account.accountId());
 
             for (JsonNode ch : channels) {
                 String id = ch.path("id").asText();
@@ -397,7 +399,7 @@ public class MattermostConnector extends AbstractMessengerConnector
         postPayload.put("channel_id", externalChatId);
         postPayload.put("message", caption != null ? caption : "");
         postPayload.put("file_ids", List.of(fileId));
-        JsonNode created = postJson(creds, "/api/v4/posts", postPayload);
+        JsonNode created = postJson(creds, "/api/v4/posts", postPayload, account.accountId());
         return created.path("id").asText();
     }
 
@@ -421,6 +423,11 @@ public class MattermostConnector extends AbstractMessengerConnector
             lastKnownStatuses.keySet().removeIf(k -> k.startsWith(prefix));
             selfPresenceStatuses.remove(accountId);
             selfPresenceManual.remove(accountId);
+            wsReconnectAttempts.remove(accountId);
+            java.util.concurrent.ExecutorService wsExec = wsExecutors.remove(accountId);
+            if (wsExec != null) {
+                wsExec.shutdownNow();
+            }
         }
         WebSocket ws = activeSockets.remove(accountId);
         if (ws != null) {
@@ -469,6 +476,7 @@ public class MattermostConnector extends AbstractMessengerConnector
                     .buildAsync(URI.create(wsUrl), new WebSocket.Listener() {
                         @Override
                         public void onOpen(WebSocket webSocket) {
+                            wsReconnectAttempts.remove(accountId);
                             try {
                                 String authPayload = objectMapper().writeValueAsString(Map.of(
                                         "seq", 1,
@@ -497,8 +505,11 @@ public class MattermostConnector extends AbstractMessengerConnector
                             }
                             frameBuffer.append(data);
                             if (last) {
-                                handleWsMessage(accountId, creds, frameBuffer.toString());
+                                String payload = frameBuffer.toString();
                                 frameBuffer.setLength(0);
+                                wsExecutors.computeIfAbsent(accountId,
+                                        id -> Executors.newSingleThreadExecutor(Thread.ofVirtual().factory()))
+                                        .execute(() -> handleWsMessage(accountId, creds, payload));
                             }
                             webSocket.request(1);
                             return null;
@@ -507,12 +518,14 @@ public class MattermostConnector extends AbstractMessengerConnector
                         @Override
                         public void onError(WebSocket webSocket, Throwable error) {
                             log.warn("Mattermost WS error for account {}: {}", accountId, error.getMessage());
-                            activeSockets.remove(accountId);
+                            activeSockets.remove(accountId, webSocket);
+                            scheduleWsReconnect(accountId);
                         }
 
                         @Override
                         public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
-                            activeSockets.remove(accountId);
+                            activeSockets.remove(accountId, webSocket);
+                            scheduleWsReconnect(accountId);
                             return null;
                         }
                     })
@@ -619,7 +632,7 @@ public class MattermostConnector extends AbstractMessengerConnector
         if (channelId == null) {
             try {
                 String myMmId = getOrFetchMmUserId(accountId, creds);
-                JsonNode channels = getJson(creds, "/api/v4/users/me/channels");
+                JsonNode channels = getJson(creds, "/api/v4/users/me/channels", accountId);
                 if (channels.isArray()) {
                     for (JsonNode ch : channels) {
                         if ("D".equals(ch.path("type").asText(""))) {
@@ -663,7 +676,7 @@ public class MattermostConnector extends AbstractMessengerConnector
                 }
                 if (peerIds.isEmpty()) {
                     String myMmId = getOrFetchMmUserId(accountId, creds);
-                    JsonNode channels = getJson(creds, "/api/v4/users/me/channels");
+                    JsonNode channels = getJson(creds, "/api/v4/users/me/channels", accountId);
                     if (channels.isArray()) {
                         for (JsonNode ch : channels) {
                             if ("D".equals(ch.path("type").asText(""))) {
@@ -679,7 +692,7 @@ public class MattermostConnector extends AbstractMessengerConnector
                 if (peerIds.isEmpty()) {
                     continue;
                 }
-                Map<String, PresenceStatus> latest = fetchUserStatuses(creds, peerIds);
+                Map<String, PresenceStatus> latest = fetchUserStatuses(creds, peerIds, accountId);
                 for (Map.Entry<String, PresenceStatus> st : latest.entrySet()) {
                     String key = prefix + st.getKey();
                     PresenceStatus prev = lastKnownStatuses.put(key, st.getValue());
@@ -761,13 +774,13 @@ public class MattermostConnector extends AbstractMessengerConnector
         eventSink.publish(new ConnectorEvent.PresenceUpdatedEvent(accountId, channelId, status, null));
     }
 
-    private Map<String, PresenceStatus> fetchUserStatuses(MattermostCredentials creds, List<String> userIds) {
+    private Map<String, PresenceStatus> fetchUserStatuses(MattermostCredentials creds, List<String> userIds, Long accountId) {
         Map<String, PresenceStatus> statuses = new java.util.HashMap<>();
         if (userIds == null || userIds.isEmpty()) {
             return statuses;
         }
         try {
-            JsonNode arr = postJson(creds, "/api/v4/users/status/ids", userIds);
+            JsonNode arr = postJson(creds, "/api/v4/users/status/ids", userIds, accountId);
             if (arr.isArray()) {
                 for (JsonNode node : arr) {
                     String uid = node.path("user_id").asText("");
@@ -792,7 +805,7 @@ public class MattermostConnector extends AbstractMessengerConnector
             return cached;
         }
         try {
-            JsonNode user = getJson(creds, "/api/v4/users/" + mmUserId);
+            JsonNode user = getJson(creds, "/api/v4/users/" + mmUserId, accountId);
             String resolved = mapper.resolveUserDisplayName(user);
             String avatarPath = downloadUserAvatar(accountId, creds, mmUserId);
             if (!resolved.isEmpty() || avatarPath != null) {
@@ -1016,9 +1029,26 @@ public class MattermostConnector extends AbstractMessengerConnector
         }
     }
 
+    private void scheduleWsReconnect(Long accountId) {
+        if (accountId == null || !activeCredentials.containsKey(accountId) || statusPoller.isShutdown()) {
+            return;
+        }
+        int attempt = wsReconnectAttempts.merge(accountId, 1, Integer::sum);
+        long delaySeconds = Math.min(30L, 1L << Math.min(attempt, 4));
+        statusPoller.schedule(() -> {
+            MattermostCredentials creds = activeCredentials.get(accountId);
+            if (creds != null && !activeSockets.containsKey(accountId)) {
+                ensureWebSocketStarted(accountId, creds);
+            }
+        }, delaySeconds, TimeUnit.SECONDS);
+    }
+
     @PreDestroy
     public void shutdown() {
         statusPoller.shutdownNow();
+        wsExecutors.values().forEach(java.util.concurrent.ExecutorService::shutdownNow);
+        wsExecutors.clear();
+        wsReconnectAttempts.clear();
         activeSockets.values().forEach(ws -> {
             try {
                 ws.sendClose(WebSocket.NORMAL_CLOSURE, "Shutdown");

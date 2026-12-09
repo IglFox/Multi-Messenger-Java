@@ -26,4 +26,4 @@ Reusable, unstyled-primitive-backed UI components built on Radix UI primitives, 
 - `[avatar.jsx:Avatar]` reads `mm_jwt` from `localStorage`, performs authenticated `fetch(src)` requests, creates `URL.createObjectURL(blob)` URLs, and caches them in module-level `avatarBlobCache` (`Map`).
 
 ## Verification
-- Run: `npm run build` (from `frontend/`)
+- Run: `npm run build`, `npm run test`, and `npm run lint` (from `frontend/`)

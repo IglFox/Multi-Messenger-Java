@@ -4,9 +4,10 @@
 
 ## Содержание
 
-1. [architecture.md](./architecture.md) — архитектура системы, выбор стека и работа Spring/ORM поверх Java Core (для защиты).
-2. [database.md](./database.md) — описание 6 таблиц БД, связей, ограничений целостности и миграций Flyway.
-3. [use-cases.md](./use-cases.md) — бизнес-сущности, роли и 12 автоматизированных бизнес-процессов (`UC-1`…`UC-12`).
+1. [specification.md](./specification.md) — спецификация требований к ПО (SRS по шаблону Вигерса).
+2. [architecture.md](./architecture.md) — архитектура системы, выбор стека и работа Spring/ORM поверх Java Core (для защиты).
+3. [database.md](./database.md) — описание 6 таблиц БД, связей, ограничений целостности и миграций Flyway.
+4. [use-cases.md](./use-cases.md) — бизнес-сущности, роли и 12 автоматизированных бизнес-процессов (`UC-1`…`UC-12`).
 
 ## Архитектурные решения (ADR)
 
@@ -31,5 +32,5 @@
 ## Диаграммы
 
 - [use-case.puml](./use-case.puml) — актуальная Use Case диаграмма (12 сценариев: Telegram, Mattermost, Email).
-- [er.puml](./er.puml) — актуальная ER-диаграмма на 6 таблиц (миграции `V1`–`V6`).
+- [er.puml](./er.puml) — ER-диаграмма на 6 таблиц (базовые колонки `V1`–`V6`; `V7`–`V8` описаны в [database.md](./database.md)).
 - [bpmn/](./bpmn/README.md) — схемы бизнес-процессов в нотации **BPMN 2.0** (для отчёта).

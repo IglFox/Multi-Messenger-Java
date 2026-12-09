@@ -16,4 +16,4 @@ Shared frontend utilities for Tailwind class-name merging and authenticated medi
 - `[mediaCache.js:fetchMediaObjectUrl]` reads `localStorage.getItem('mm_jwt')`, performs `fetch` network requests, and allocates/revokes browser `blob:` URLs.
 
 ## Verification
-- Run: `npm run build` (from `frontend/`)
+- Run: `npm run build`, `npm run test`, and `npm run lint` (from `frontend/`)

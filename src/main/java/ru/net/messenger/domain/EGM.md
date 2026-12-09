@@ -5,12 +5,12 @@ Defines JPA entity models representing users, connected messenger accounts, chat
 
 ## Interface
 - `[User.java:User]` - JPA entity mapped to `users` (`id`, `username`, `email`, `passwordHash`, `createdAt`)
-- `[ConnectedAccount.java:ConnectedAccount]` - JPA entity mapped to `connected_accounts` (`user`, `provider`, `accountIdentifier`, `encryptedCredentials`, `sessionPath`, `status`, `createdAt`)
-- `[Chat.java:Chat]` - JPA entity mapped to `chats` (`connectedAccount`, `externalChatId`, `type`, `title`, `avatarPath`, `presenceStatus`, `lastSeenAt`, `lastMessageAt`)
+- `[ConnectedAccount.java:ConnectedAccount]` - JPA entity mapped to `connected_accounts` (`user`, `provider`, `accountIdentifier`, `encryptedCredentials`, `sessionPath`, `status`, `rateLimitUntil`, `rateLimitReason`, `presenceMode`, `selfPresence`, `createdAt`)
+- `[Chat.java:Chat]` - JPA entity mapped to `chats` (`connectedAccount`, `externalChatId`, `type`, `title`, `avatarPath`, `presenceStatus`, `lastSeenAt`, `lastMessageAt`, `historySyncCursor`, `historyFullySynced`, `lastSyncedAt`, `lastReadOutboxExternalId`, `lastReadInboxExternalId`, `unreadCount`)
 - `[ChatMember.java:ChatMember]` - JPA entity mapped to `chat_members` (`chat`, `externalUserId`, `displayName`, `contactHandle`, `avatarPath`)
-- `[Message.java:Message]` - JPA entity mapped to `messages` (`chat`, `senderMember`, `externalMessageId`, `replyToExternalId`, `threadRootExternalId`, `replyPreview`, `subject`, `body`, `direction`, `sentAt`)
+- `[Message.java:Message]` - JPA entity mapped to `messages` (`chat`, `senderMember`, `externalMessageId`, `replyToExternalId`, `threadRootExternalId`, `replyPreview`, `subject`, `body`, `direction`, `sentAt`, `editedAt`, `deletedAt`)
 - `[Attachment.java:Attachment]` - JPA entity mapped to `attachments` (`message`, `fileName`, `mimeType`, `fileSize`, `storagePath`)
-- `./enums/EGM.md` - Domain enumerations (`AccountStatus`, `ChatType`, `MessageDirection`, `PresenceStatus`, `ProviderType`)
+- `./enums/EGM.md` - Domain enumerations (`AccountStatus`, `ChatType`, `MessageDirection`, `PresenceMode`, `PresenceStatus`, `ProviderType`)
 
 ## Invariants
 - `[User.java:User]` - `username` (max 50) and `email` (max 120) must be unique and non-null; `createdAt` is non-updatable

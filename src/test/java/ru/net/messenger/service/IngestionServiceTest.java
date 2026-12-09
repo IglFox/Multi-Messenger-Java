@@ -115,7 +115,7 @@ class IngestionServiceTest {
         when(chatRepository.findById(50L)).thenReturn(Optional.of(chat));
         when(chatMemberRepository.findByChatIdAndExternalUserId(50L, "u1"))
                 .thenReturn(Optional.of(new ChatMember(chat, "u1", "Ivan", null)));
-        when(messageRepository.findByChatIdAndExternalMessageId(eq(50L), anyString())).thenReturn(Optional.empty());
+        when(messageRepository.findAllByChatIdAndExternalMessageIdIn(eq(50L), any())).thenReturn(List.of());
         when(messageRepository.save(any(Message.class))).thenAnswer(inv -> {
             Message m = inv.getArgument(0);
             ReflectionTestUtils.setField(m, "id", 900L);
@@ -139,7 +139,7 @@ class IngestionServiceTest {
         when(chatRepository.findById(50L)).thenReturn(Optional.of(chat));
         when(chatMemberRepository.findByChatIdAndExternalUserId(50L, "u1"))
                 .thenReturn(Optional.of(new ChatMember(chat, "u1", "Ivan", null)));
-        when(messageRepository.findByChatIdAndExternalMessageId(eq(50L), anyString())).thenReturn(Optional.empty());
+        when(messageRepository.findAllByChatIdAndExternalMessageIdIn(eq(50L), any())).thenReturn(List.of());
         when(messageRepository.save(any(Message.class))).thenAnswer(inv -> {
             Message m = inv.getArgument(0);
             ReflectionTestUtils.setField(m, "id", 901L);

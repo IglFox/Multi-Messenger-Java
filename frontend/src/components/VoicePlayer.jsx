@@ -42,6 +42,7 @@ export default function VoicePlayer({ attachment, onAuthError }) {
     /ogg|opus/i.test(attachment.contentType || attachment.fileName || '');
 
   useEffect(() => {
+    const audioEl = audioRef.current;
     const handleOtherPlay = (playingId) => {
       if (playingId !== attachment.id && audioRef.current && !audioRef.current.paused) {
         audioRef.current.pause();
@@ -50,8 +51,8 @@ export default function VoicePlayer({ attachment, onAuthError }) {
     pauseSubscribers.add(handleOtherPlay);
     return () => {
       pauseSubscribers.delete(handleOtherPlay);
-      if (audioRef.current) {
-        audioRef.current.pause();
+      if (audioEl) {
+        audioEl.pause();
       }
     };
   }, [attachment.id]);

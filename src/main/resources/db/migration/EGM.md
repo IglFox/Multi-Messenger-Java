@@ -1,7 +1,7 @@
 # db/migration
 
 ## Overview
-Versioned PostgreSQL Flyway migration scripts (`V1` through `V7`) defining the relational schema, foreign-key cascades, uniqueness constraints, and query indexes for the multi-messenger domain.
+Versioned PostgreSQL Flyway migration scripts (`V1` through `V8`) defining the relational schema, foreign-key cascades, uniqueness constraints, and query indexes for the multi-messenger domain.
 
 ## Interface
 - `V1__init.sql`: Creates table `users` (`id BIGSERIAL PRIMARY KEY`, `username VARCHAR(50) NOT NULL UNIQUE`, `email VARCHAR(120) NOT NULL UNIQUE`, `password_hash VARCHAR(255) NOT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`).
@@ -17,9 +17,10 @@ Versioned PostgreSQL Flyway migration scripts (`V1` through `V7`) defining the r
 - `V5__avatars_and_presence.sql`: Alters `chats` to add `avatar_path VARCHAR(500)`, `presence_status VARCHAR(20)`, `last_seen_at TIMESTAMPTZ`, and alters `chat_members` to add `avatar_path VARCHAR(500)`.
 - `V6__sync_state_and_rate_limits.sql`: Alters `connected_accounts` to add `rate_limit_until TIMESTAMPTZ`, `rate_limit_reason VARCHAR(255)`; alters `chats` to add `history_sync_cursor VARCHAR(255)`, `history_fully_synced BOOLEAN NOT NULL DEFAULT FALSE`, `last_synced_at TIMESTAMPTZ` and index `idx_chats_account_sync_state`.
 - `V7__self_presence.sql`: Alters `connected_accounts` to add `presence_mode VARCHAR(16) NOT NULL DEFAULT 'AUTO'` and `self_presence VARCHAR(16) NOT NULL DEFAULT 'UNKNOWN'`.
+- `V8__message_lifecycle_and_read_state.sql`: Alters `messages` to add `edited_at TIMESTAMPTZ NULL`, `deleted_at TIMESTAMPTZ NULL`; alters `chats` to add `last_read_outbox_external_id VARCHAR(255) NULL`, `last_read_inbox_external_id VARCHAR(255) NULL`, `unread_count INT NOT NULL DEFAULT 0`.
 
 ## Invariants
-- Flyway migrations are append-only: existing `V1`–`V7` files must not be modified after application; schema changes require a new `V8__...` migration.
+- Flyway migrations are append-only: existing `V1`–`V8` files must not be modified after application; schema changes require a new `V9__...` migration.
 - Deleting a `users`, `connected_accounts`, `chats`, or `messages` row cascades to dependent child rows (`ON DELETE CASCADE`), while deleting a `chat_members` row sets `messages.sender_member_id` to `NULL` (`ON DELETE SET NULL`).
 - Partial unique index `uq_messages_chat_external_id` prevents duplicate ingestion of messages with the same `(chat_id, external_message_id)` when `external_message_id` is non-null.
 - Schema definitions must stay aligned with JPA `@Entity` models because `spring.jpa.hibernate.ddl-auto` is set to `validate`.

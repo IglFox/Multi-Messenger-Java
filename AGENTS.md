@@ -16,7 +16,7 @@ Multi-Messenger-Java/
 │   └── main/java/ru/net/messenger/
 │       ├── config/            # SecurityConfig, JwtService, JwtAuthFilter, WebSocketConfig
 │       ├── connector/         # MessengerConnector SPI, ConnectorRegistry, ConnectorNetworkGuard,
-│       │                      # ConnectorStartupListener, IncomingMessageEvent
+│       │                      # ConnectorStartupListener, capability/, event/, model/
 │       │   ├── email/         # EmailConnector (IMAPS + SMTP)
 │       │   ├── mattermost/    # MattermostConnector (REST v4 + WebSocket)
 │       │   └── telegram/      # TelegramConnector, TelegramSessionManager, TelegramMapper
@@ -30,14 +30,16 @@ Multi-Messenger-Java/
 │       ├── App.jsx            # Root shell (auth, theme, STOMP, chat/thread state)
 │       ├── api.js             # REST client (/api/*) with JWT Bearer & FormData support
 │       ├── stomp.js           # STOMP over WebSocket client (/ws)
+│       ├── hooks/             # Custom hooks (useAuth, useChats, useStomp, useTheme)
+│       ├── lib/               # cn() utility & LRU mediaCache
 │       └── components/        # ChatSidebar, MessageList, MessageComposer, ThreadPanel, Modals
 └── docs/                      # Architecture, ER/Use-Case/BPMN diagrams, ADRs
     ├── README.md              # Documentation index
     ├── architecture.md        # System architecture & Spring/Java Core mapping
-    ├── database.md            # PostgreSQL schema & Flyway V1–V5 notes
+    ├── database.md            # PostgreSQL schema & Flyway V1–V8 notes
     ├── use-cases.md           # UC-1..UC-12 specifications
     ├── bpmn/                  # PlantUML BPMN 2.0 diagrams
-    ├── decisions/             # ADR-001..ADR-011
+    ├── decisions/             # ADR-001..ADR-017
     ├── assets/                # курсовая.PDF, uml_diagram.png, ви.png
     └── reports/               # Local EGM drift/review reports (gitignored)
 ```
@@ -50,7 +52,7 @@ For package-level contracts (`Interface`, `Invariants`, `Side Effects`), start a
 - **Backend tests**: `mvn test`
 - **Backend run**: `mvn spring-boot:run` (listens on `:8080`, uses `application.yml` / `application-dev.yml`)
 - **Frontend dev**: `cd frontend && npm install && npm run dev` (proxies `/api` and `/ws` to `:8080`)
-- **Frontend build**: `cd frontend && npm run build`
+- **Frontend build / test / lint**: `cd frontend && npm run build && npm run test && npm run lint`
 
 ## 3. Core Invariants & Guardrails
 

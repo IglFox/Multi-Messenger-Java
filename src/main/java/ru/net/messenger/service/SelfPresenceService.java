@@ -22,6 +22,7 @@ import ru.net.messenger.repo.ConnectedAccountRepository;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -58,6 +59,7 @@ public class SelfPresenceService {
     private final ConcurrentHashMap<Long, Set<String>> activeStompSessions = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, BrowserActivityState> userBrowserStates = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, ScheduledFuture<?>> pendingOfflineTasks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, ExecutorService> accountExecutors = new ConcurrentHashMap<>();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "self-presence-grace");
         t.setDaemon(true);
@@ -140,7 +142,12 @@ public class SelfPresenceService {
         }
 
         for (AccountPresenceSnapshot snap : accounts) {
-            Thread.startVirtualThread(() -> applyActivityToAccount(snap, state));
+            Long accId = snap.context().accountId();
+            if (accId != null) {
+                accountExecutors
+                        .computeIfAbsent(accId, id -> Executors.newSingleThreadExecutor(Thread.ofVirtual().factory()))
+                        .execute(() -> applyActivityToAccount(snap, state));
+            }
         }
     }
 
@@ -263,5 +270,7 @@ public class SelfPresenceService {
     @PreDestroy
     public void shutdown() {
         scheduler.shutdownNow();
+        accountExecutors.values().forEach(ExecutorService::shutdownNow);
+        accountExecutors.clear();
     }
 }

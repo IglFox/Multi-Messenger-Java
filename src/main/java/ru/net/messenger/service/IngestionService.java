@@ -217,8 +217,11 @@ public class IngestionService {
                     }
                     Integer updatedUnreadCount = null;
                     if (event.source() == IngestionSource.REALTIME && ext.direction() == MessageDirection.INCOMING) {
-                        chat.setUnreadCount(chat.getUnreadCount() + 1);
-                        updatedUnreadCount = chat.getUnreadCount();
+                        chatRepository.saveAndFlush(chat);
+                        chatRepository.incrementUnreadCount(chat.getId());
+                        updatedUnreadCount = chatRepository.findById(chat.getId())
+                                .map(Chat::getUnreadCount)
+                                .orElse(chat.getUnreadCount() + 1);
                     }
                     return new PersistedMessage(MessageDto.from(saved), true, updatedUnreadCount);
                 });
@@ -286,9 +289,23 @@ public class IngestionService {
                 List<SavedHistoryItem> savedItems = new ArrayList<>();
                 Instant maxTimestamp = chat.getLastMessageAt();
 
+                List<String> lookupExtIds = sortedMessages.stream()
+                        .flatMap(m -> java.util.stream.Stream.of(m.externalMessageId(), m.replyToExternalId()))
+                        .filter(id -> id != null && !id.isBlank())
+                        .distinct()
+                        .toList();
+                Map<String, Message> existingByExternalId = new HashMap<>();
+                if (!lookupExtIds.isEmpty()) {
+                    for (Message existing : messageRepository.findAllByChatIdAndExternalMessageIdIn(chatId, lookupExtIds)) {
+                        if (existing.getExternalMessageId() != null) {
+                            existingByExternalId.put(existing.getExternalMessageId(), existing);
+                        }
+                    }
+                }
+
                 for (ExternalMessageDto extMsg : sortedMessages) {
                     if (extMsg.externalMessageId() != null
-                            && messageRepository.findByChatIdAndExternalMessageId(chatId, extMsg.externalMessageId()).isPresent()) {
+                            && existingByExternalId.containsKey(extMsg.externalMessageId())) {
                         continue;
                     }
                     ChatMember senderMember = null;
@@ -309,9 +326,10 @@ public class IngestionService {
                     Instant timestamp = extMsg.sentAt() != null ? extMsg.sentAt() : Instant.now();
                     String preview = extMsg.replyPreview();
                     if (preview == null && extMsg.replyToExternalId() != null) {
-                        preview = messageRepository.findByChatIdAndExternalMessageId(chatId, extMsg.replyToExternalId())
-                                .map(m -> MessageService.truncatePreview(m.getBody()))
-                                .orElse("Исходное сообщение недоступно");
+                        Message replyTarget = existingByExternalId.get(extMsg.replyToExternalId());
+                        preview = replyTarget != null
+                                ? MessageService.truncatePreview(replyTarget.getBody())
+                                : "Исходное сообщение недоступно";
                     }
 
                     Message msg = new Message(
@@ -328,6 +346,9 @@ public class IngestionService {
                     msg.setReplyPreview(preview);
 
                     Message saved = messageRepository.save(msg);
+                    if (saved.getExternalMessageId() != null) {
+                        existingByExternalId.put(saved.getExternalMessageId(), saved);
+                    }
                     if (maxTimestamp == null || timestamp.isAfter(maxTimestamp)) {
                         maxTimestamp = timestamp;
                     }
@@ -790,7 +811,7 @@ public class IngestionService {
         }
     }
 
-    private static boolean shouldAdvanceWatermark(String current, String incoming) {
+    public static boolean shouldAdvanceWatermark(String current, String incoming) {
         if (current == null || current.isBlank()) {
             return true;
         }

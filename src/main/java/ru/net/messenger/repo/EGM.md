@@ -5,10 +5,10 @@ Provides Spring Data JPA repositories for persisting and querying users, connect
 
 ## Interface
 - `[UserRepository.java:UserRepository]` - `JpaRepository<User, Long>` (`existsByUsernameOrEmail`, `findByUsername`, `findByUsernameOrEmail`)
-- `[ConnectedAccountRepository.java:ConnectedAccountRepository]` - `JpaRepository<ConnectedAccount, Long>` (`findAllByUserIdOrderByCreatedAtDesc`, `findByIdAndUserId`, `existsByUserIdAndProviderAndAccountIdentifier`, `findAllByStatus`)
-- `[ChatRepository.java:ChatRepository]` - `JpaRepository<Chat, Long>` (`findAllByUserIdWithAccount`, `findByConnectedAccountIdAndExternalChatId`, `findByIdAndConnectedAccountUserId`, `findAllByConnectedAccountIdAndTitleStartingWith`)
+- `[ConnectedAccountRepository.java:ConnectedAccountRepository]` - `JpaRepository<ConnectedAccount, Long>` (`findAllByUserIdOrderByCreatedAtDesc`, `findByIdAndUserId`, `existsByUserIdAndProviderAndAccountIdentifier`, `findAllByStatus`, `updateRateLimit`)
+- `[ChatRepository.java:ChatRepository]` - `JpaRepository<Chat, Long>` (`findAllByUserIdWithAccount`, `findAllByConnectedAccountId`, `findByConnectedAccountIdAndExternalChatId`, `findByIdAndConnectedAccountUserId`, `updateSyncState`, `upsertChat`)
 - `[ChatMemberRepository.java:ChatMemberRepository]` - `JpaRepository<ChatMember, Long>` (`findByChatIdAndExternalUserId`, `findByIdAndChatConnectedAccountUserId`)
-- `[MessageRepository.java:MessageRepository]` - `JpaRepository<Message, Long>` (`findRecentByChatId`, `findRecentByChatIdBefore`, `searchByUserId`, `findByChatIdAndExternalMessageId`, `findLatestPreviewsByChatIds`, `LatestMessageProjection`)
+- `[MessageRepository.java:MessageRepository]` - `JpaRepository<Message, Long>` (`findRecentByChatId`, `findRecentByChatIdBefore`, `searchByUserId`, `findByChatIdAndExternalMessageId`, `findAllByChatIdAndExternalMessageIdIn`, `findOwnedById`, `existsThreadReplies`, `findLatestPreviewsByChatIds`, `LatestMessageProjection`)
 - `[AttachmentRepository.java:AttachmentRepository]` - `JpaRepository<Attachment, Long>` (`findAllByMessageIdIn`, `findStoragePathsByAccountId`)
 
 ## Invariants
