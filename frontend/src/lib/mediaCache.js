@@ -1,6 +1,7 @@
-const MAX_CACHE_ENTRIES = 120;
+export const MAX_CACHE_ENTRIES = 120;
 const objectUrlCache = new Map();
 const inFlightRequests = new Map();
+let cacheEpoch = 0;
 
 export function fetchMediaObjectUrl(url) {
   if (!url) return Promise.reject(new Error('Missing media URL'));
@@ -17,6 +18,7 @@ export function fetchMediaObjectUrl(url) {
     return inFlightRequests.get(url);
   }
 
+  const requestEpoch = cacheEpoch;
   const promise = (async () => {
     const token = localStorage.getItem('mm_jwt');
     const headers = token ? { Authorization: `Bearer ${token}` } : {};
@@ -38,6 +40,11 @@ export function fetchMediaObjectUrl(url) {
     const blob = await res.blob();
     const objectUrl = URL.createObjectURL(blob);
 
+    if (requestEpoch !== cacheEpoch) {
+      URL.revokeObjectURL(objectUrl);
+      throw new Error('Media cache cleared');
+    }
+
     if (objectUrlCache.size >= MAX_CACHE_ENTRIES) {
       const oldestKey = objectUrlCache.keys().next().value;
       const oldestUrl = objectUrlCache.get(oldestKey);
@@ -48,7 +55,9 @@ export function fetchMediaObjectUrl(url) {
     objectUrlCache.set(url, objectUrl);
     return objectUrl;
   })().finally(() => {
-    inFlightRequests.delete(url);
+    if (inFlightRequests.get(url) === promise) {
+      inFlightRequests.delete(url);
+    }
   });
 
   inFlightRequests.set(url, promise);
@@ -56,6 +65,7 @@ export function fetchMediaObjectUrl(url) {
 }
 
 export function clearMediaCache() {
+  cacheEpoch += 1;
   for (const url of objectUrlCache.values()) {
     URL.revokeObjectURL(url);
   }

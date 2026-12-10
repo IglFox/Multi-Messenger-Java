@@ -15,12 +15,11 @@ WORKDIR /app
 ARG TDLIGHT_CLASSIFIER=linux_amd64_gnu_ssl3
 
 COPY pom.xml ./
-RUN mvn dependency:go-offline -B -Dtdlight.classifier=${TDLIGHT_CLASSIFIER}
-
 COPY src ./src
 COPY --from=frontend-builder /app/frontend/dist ./src/main/resources/static
 
-RUN mvn package -DskipTests -B -Dtdlight.classifier=${TDLIGHT_CLASSIFIER}
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn package -DskipTests -B -Dtdlight.classifier=${TDLIGHT_CLASSIFIER}
 
 # Stage 3: Minimal glibc runtime (required for tdlight-natives linux_amd64)
 FROM eclipse-temurin:21-jre AS runtime

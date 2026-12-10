@@ -15,7 +15,7 @@ import { Button } from './ui/button.jsx';
 import { Dialog, DialogContent } from './ui/dialog.jsx';
 import AttachmentList from './AttachmentList.jsx';
 import MessageComposer from './MessageComposer.jsx';
-import { resolveSenderName, pluralizeReplies } from './MessageList.jsx';
+import { resolveSenderName, pluralizeReplies } from '../lib/format.js';
 import { cn } from '../lib/utils.js';
 
 const CHAT_TYPE_LABELS = {

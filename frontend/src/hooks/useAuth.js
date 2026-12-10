@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, clearAuth, getSavedAuth } from '../api.js';
+import { clearMediaCache } from '../lib/mediaCache.js';
 
 export function useAuth(onLogoutReset) {
   const [auth, setAuth] = useState(() => getSavedAuth());
@@ -13,6 +14,7 @@ export function useAuth(onLogoutReset) {
   const logout = useCallback(() => {
     sessionEpochRef.current += 1;
     syncedTokenRef.current = null;
+    clearMediaCache();
     clearAuth();
     setAuth(null);
     onLogoutResetRef.current?.();

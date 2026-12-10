@@ -20,6 +20,7 @@
         <java.version>21</java.version>
         <tdlight.version>3.5.7+td.1.8.68</tdlight.version>
         <tdlight.classifier>windows_amd64</tdlight.classifier>
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <repositories>

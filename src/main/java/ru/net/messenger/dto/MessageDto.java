@@ -48,7 +48,15 @@ public record MessageDto(
         return from(message, List.of());
     }
 
+    public static MessageDto from(Message message, ProviderType provider) {
+        return from(message, provider, List.of());
+    }
+
     public static MessageDto from(Message message, List<AttachmentDto> attachments) {
+        return from(message, message.getChat().getConnectedAccount().getProvider(), attachments);
+    }
+
+    public static MessageDto from(Message message, ProviderType provider, List<AttachmentDto> attachments) {
         String sender = message.getSenderMember() != null
                 ? message.getSenderMember().getDisplayName()
                 : null;
@@ -62,7 +70,7 @@ public record MessageDto(
                 message.getId(),
                 message.getChat().getId(),
                 message.getExternalMessageId(),
-                message.getChat().getConnectedAccount().getProvider(),
+                provider,
                 sender,
                 senderAvatarUrl,
                 message.getSubject(),

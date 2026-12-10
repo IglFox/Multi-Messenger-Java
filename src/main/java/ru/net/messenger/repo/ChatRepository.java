@@ -29,11 +29,10 @@ public interface ChatRepository extends JpaRepository<Chat, Long> {
 
     Optional<Chat> findByIdAndConnectedAccountUserId(Long chatId, Long userId);
 
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("UPDATE Chat c SET c.unreadCount = c.unreadCount + 1 WHERE c.id = :chatId")
-    int incrementUnreadCount(@Param("chatId") Long chatId);
+    @Query(value = "UPDATE chats SET unread_count = unread_count + 1 WHERE id = :chatId RETURNING unread_count", nativeQuery = true)
+    Integer incrementUnreadCount(@Param("chatId") Long chatId);
 
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("""
             UPDATE Chat c
             SET c.historySyncCursor = :historySyncCursor,
@@ -48,7 +47,7 @@ public interface ChatRepository extends JpaRepository<Chat, Long> {
             @Param("lastSyncedAt") Instant lastSyncedAt
     );
 
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query(value = """
             INSERT INTO chats (
                 connected_account_id,

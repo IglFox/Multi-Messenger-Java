@@ -28,6 +28,7 @@
 - [ADR-015](./decisions/ADR-015-frontend-scroll-media-preview-and-composer-focus.md) — оптимизация скролла ленты, клиентский LRU-кэш медиа (`mediaCache.js`), предпросмотр картинок, плеер ГС (`VoicePlayer.jsx`) и сохранение фокуса ввода.
 - [ADR-016](./decisions/ADR-016-message-lifecycle-and-read-state.md) — жизненный цикл сообщений (редактирование, soft-delete с очисткой `./uploads`), watermarks прочтения и capability-флаги (`V8`).
 - [ADR-017](./decisions/ADR-017-telegram-history-attachment-sync.md) — последовательная загрузка вложений Telegram при синхронизации истории под `TelegramRateLimitGuard`.
+- [ADR-018](./decisions/ADR-018-jpa-modifying-and-lazy-dto-safety.md) — отказ от `clearAutomatically = true`, `UPDATE ... RETURNING` для `unread_count` и передача `ProviderType` в `MessageDto.from(...)` без `LAZY`-обхода.
 
 ## Диаграммы
 

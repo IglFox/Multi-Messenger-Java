@@ -47,9 +47,8 @@ application-local.yml
 frontend/node_modules/
 frontend/dist/
 
-### audit ###
-docs/reports/*_DRIFT_REPORT.md
-docs/reports/consolidated_review_report.md
+### audit & reports ###
+docs/reports/*
 
 ### local tools ###
 tools/

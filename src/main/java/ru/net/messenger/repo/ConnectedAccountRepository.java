@@ -26,7 +26,7 @@ public interface ConnectedAccountRepository extends JpaRepository<ConnectedAccou
             String accountIdentifier
     );
 
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("""
             UPDATE ConnectedAccount a
             SET a.rateLimitUntil = :rateLimitUntil,

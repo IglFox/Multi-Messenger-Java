@@ -12,3 +12,4 @@
 - [x] **Фокус поля ввода после отправки**: сохранять фокус в поле ввода сообщения (`MessageComposer`) после отправки, чтобы можно было писать несколько сообщений подряд без повторного клика.
 - [ ] неккортеон отправка файлов в треде. + crud в тредах
 - [ ] подумать
+- [ ] **Фикс `LazyInitializationException` в `IngestionService.ingestMessage`** ([IngestionService.java](src/main/java/ru/net/messenger/service/IngestionService.java)): формировать `MessageDto.from(saved)` до вызова `chatRepository.incrementUnreadCount(...)` (у него `clearAutomatically = true` очищает `EntityManager`, из-за чего падает `Could not initialize proxy [ConnectedAccount] - no session` на входящих realtime-сообщениях).

@@ -10,7 +10,7 @@ Defines immutable Java record DTOs for REST API requests, responses, and domain-
 - `[UserDto.java:UserDto]` - Public user projection (`from(User)`)
 - `[AccountDto.java:AccountDto]` - Connected account projection (`from(ConnectedAccount)`, `from(ConnectedAccount, ConnectorRegistry)` including `rateLimitUntil`, `rateLimitReason`, `presenceMode`, `selfPresence`, capability flags)
 - `[ChatDto.java:ChatDto]` - Chat projection (`from(Chat)`, `from(Chat, String)`, `from(Chat, String, ConnectorRegistry)` including `lastMessagePreview`, sync state, `lastReadOutboxExternalId`, `lastReadInboxExternalId`, `unreadCount`, and capability flags `supportsEdit`, `supportsDelete`, `supportsRevokeForEveryone`, `supportsOutgoingReadReceipts`)
-- `[MessageDto.java:MessageDto]` - Message projection (`from(Message)`, `from(Message, List<AttachmentDto>)` including `editedAt`, `deletedAt`)
+- `[MessageDto.java:MessageDto]` - Message projection (`from(Message)`, `from(Message, ProviderType)`, `from(Message, List<AttachmentDto>)`, `from(Message, ProviderType, List<AttachmentDto>)` including `editedAt`, `deletedAt`)
 - `[AttachmentDto.java:AttachmentDto]` - Attachment projection (`from(Attachment)`)
 - `[SendMessageRequest.java:SendMessageRequest]` - Send message request (`body`, `subject`, `replyToMessageId`)
 - `[EditMessageRequest.java:EditMessageRequest]` - Edit message request (`body`)

@@ -218,12 +218,12 @@ public class IngestionService {
                     Integer updatedUnreadCount = null;
                     if (event.source() == IngestionSource.REALTIME && ext.direction() == MessageDirection.INCOMING) {
                         chatRepository.saveAndFlush(chat);
-                        chatRepository.incrementUnreadCount(chat.getId());
-                        updatedUnreadCount = chatRepository.findById(chat.getId())
-                                .map(Chat::getUnreadCount)
-                                .orElse(chat.getUnreadCount() + 1);
+                        updatedUnreadCount = chatRepository.incrementUnreadCount(chat.getId());
+                        if (updatedUnreadCount == null) {
+                            updatedUnreadCount = chat.getUnreadCount() + 1;
+                        }
                     }
-                    return new PersistedMessage(MessageDto.from(saved), true, updatedUnreadCount);
+                    return new PersistedMessage(MessageDto.from(saved, chatInfo.provider()), true, updatedUnreadCount);
                 });
             } catch (DataIntegrityViolationException ignored) {
                 return;
@@ -352,7 +352,7 @@ public class IngestionService {
                     if (maxTimestamp == null || timestamp.isAfter(maxTimestamp)) {
                         maxTimestamp = timestamp;
                     }
-                    savedItems.add(new SavedHistoryItem(MessageDto.from(saved), extMsg.attachments()));
+                    savedItems.add(new SavedHistoryItem(MessageDto.from(saved, provider), extMsg.attachments()));
                 }
 
                 if (maxTimestamp != null && !maxTimestamp.equals(chat.getLastMessageAt())) {
@@ -387,10 +387,10 @@ public class IngestionService {
                             && messageRepository.findByChatIdAndExternalMessageId(chatId, extMsg.externalMessageId()).isPresent()) {
                         return null;
                     }
+                    ProviderType provider = chat.getConnectedAccount() != null ? chat.getConnectedAccount().getProvider() : null;
                     ChatMember senderMember = null;
                     if (extMsg.senderExternalId() != null || extMsg.senderName() != null) {
                         String extUserId = extMsg.senderExternalId() != null ? extMsg.senderExternalId() : extMsg.senderName();
-                        ProviderType provider = chat.getConnectedAccount() != null ? chat.getConnectedAccount().getProvider() : null;
                         senderMember = ensureMember(chatId, provider, extUserId, extMsg.senderName(), null, extMsg.senderAvatarPath());
                     }
                     Instant timestamp = extMsg.sentAt() != null ? extMsg.sentAt() : Instant.now();
@@ -411,7 +411,7 @@ public class IngestionService {
                     if (chat.getLastMessageAt() == null || timestamp.isAfter(chat.getLastMessageAt())) {
                         chat.setLastMessageAt(timestamp);
                     }
-                    return MessageDto.from(saved);
+                    return MessageDto.from(saved, provider);
                 });
                 if (dto != null) {
                     savedDtos.add(storeHistoryAttachments(dto, extMsg.attachments()));

@@ -2,17 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, FileText, ImageIcon, Loader2, Maximize2 } from 'lucide-react';
 import { api, getFileDownloadUrl } from '../api.js';
 import { fetchMediaObjectUrl } from '../lib/mediaCache.js';
+import { formatFileSize } from '../lib/format.js';
 import { Dialog, DialogContent } from './ui/dialog.jsx';
 import VoicePlayer from './VoicePlayer.jsx';
 
-export function formatFileSize(bytes) {
-  if (bytes == null || Number.isNaN(Number(bytes))) return '';
-  const size = Number(bytes);
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  if (size < 1024 * 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(size / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-}
+export { formatFileSize };
 
 function isImageAttachment(att) {
   const mime = (att?.contentType || '').toLowerCase();

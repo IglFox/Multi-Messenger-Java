@@ -1,45 +1,60 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
+import { formatMessagePreview } from '../lib/format.js';
+import { useAccounts } from './useAccounts.js';
+import { useChatSearch } from './useChatSearch.js';
+
+function isSameMessage(a, b) {
+  if (a.id && b.id && a.id === b.id) return true;
+  if (a.externalMessageId && b.externalMessageId && a.externalMessageId === b.externalMessageId) {
+    return true;
+  }
+  return false;
+}
+
+function upsertMessage(prev, incoming) {
+  if (prev.some((m) => isSameMessage(m, incoming))) {
+    return prev.map((m) => (isSameMessage(m, incoming) ? incoming : m));
+  }
+  return [...prev, incoming];
+}
+
+function prependUniqueMessages(prev, olderList) {
+  const existingIds = new Set(prev.map((m) => m.id).filter(Boolean));
+  const existingExtIds = new Set(prev.map((m) => m.externalMessageId).filter(Boolean));
+  const uniqueOlder = olderList.filter((m) => {
+    if (m.id && existingIds.has(m.id)) return false;
+    if (m.externalMessageId && existingExtIds.has(m.externalMessageId)) return false;
+    return true;
+  });
+  return [...uniqueOlder, ...prev];
+}
+
+function sortChatsByLastMessage(chats) {
+  return [...chats].sort((a, b) => {
+    const ta = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
+    const tb = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
+    return tb - ta;
+  });
+}
 
 export function useChats({ auth, sessionEpochRef, syncedTokenRef, onUnauthorized }) {
-  const [accounts, setAccounts] = useState([]);
   const [allChats, setAllChats] = useState([]);
-  const [selectedAccountId, setSelectedAccountId] = useState(null);
   const [unreadChatIds, setUnreadChatIds] = useState(() => new Set());
   const [selectedChat, setSelectedChat] = useState(null);
   const [messages, setMessages] = useState([]);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [autoLoadBlocked, setAutoLoadBlocked] = useState(false);
-  const [rateLimitTick, setRateLimitTick] = useState(0);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState(null);
   const [error, setError] = useState('');
 
   const selectedChatIdRef = useRef(null);
   selectedChatIdRef.current = selectedChat?.id ?? null;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const chatRefreshTimerRef = useRef(null);
   const onUnauthorizedRef = useRef(onUnauthorized);
   onUnauthorizedRef.current = onUnauthorized;
-
-  const resetChatsState = useCallback(() => {
-    if (chatRefreshTimerRef.current) {
-      clearTimeout(chatRefreshTimerRef.current);
-      chatRefreshTimerRef.current = null;
-    }
-    setAccounts([]);
-    setAllChats([]);
-    setSelectedAccountId(null);
-    setUnreadChatIds(new Set());
-    setSelectedChat(null);
-    setMessages([]);
-    setHasMoreMessages(false);
-    setIsLoadingMore(false);
-    setAutoLoadBlocked(false);
-    setSearchQuery('');
-    setSearchResults(null);
-    setError('');
-  }, []);
 
   const handleApiError = useCallback((err) => {
     if (err?.status === 401) {
@@ -48,6 +63,55 @@ export function useChats({ auth, sessionEpochRef, syncedTokenRef, onUnauthorized
     }
     setError(err?.message || 'Ошибка запроса');
   }, []);
+
+  const {
+    accounts,
+    setAccounts,
+    selectedAccountId,
+    setSelectedAccountId,
+    activeAccount: selectedChatAccount,
+    activeRateLimitUntil,
+    resetAccountsState,
+    setAccountRateLimit,
+    handleStompAccountStatus,
+    handleChangeAccountPresence,
+  } = useAccounts({
+    sessionEpochRef,
+    onUnauthorized,
+    activeAccountId: selectedChat?.accountId ?? null,
+  });
+
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
+
+  const {
+    searchQuery,
+    setSearchQuery,
+    searchResults,
+    setSearchResults,
+    handleSearch,
+    resetSearchState,
+  } = useChatSearch({
+    onError: setError,
+    onApiError: handleApiError,
+  });
+
+  const resetChatsState = useCallback(() => {
+    if (chatRefreshTimerRef.current) {
+      clearTimeout(chatRefreshTimerRef.current);
+      chatRefreshTimerRef.current = null;
+    }
+    resetAccountsState();
+    resetSearchState();
+    setAllChats([]);
+    setUnreadChatIds(new Set());
+    setSelectedChat(null);
+    setMessages([]);
+    setHasMoreMessages(false);
+    setIsLoadingMore(false);
+    setAutoLoadBlocked(false);
+    setError('');
+  }, [resetAccountsState, resetSearchState]);
 
   const refreshAccountsAndChats = useCallback(async () => {
     const epoch = sessionEpochRef.current;
@@ -71,7 +135,7 @@ export function useChats({ auth, sessionEpochRef, syncedTokenRef, onUnauthorized
       setMessages([...msgs].reverse());
     }
     return accList;
-  }, [sessionEpochRef]);
+  }, [sessionEpochRef, setAccounts]);
 
   // Initial load + account sync on auth
   useEffect(() => {
@@ -210,48 +274,6 @@ export function useChats({ auth, sessionEpochRef, syncedTokenRef, onUnauthorized
     };
   }, [auth, selectedChat?.id, selectedChat?.unreadCount, selectedChat?.lastReadInboxExternalId, unreadChatIds, messages]);
 
-  const selectedChatAccount = selectedChat
-    ? accounts.find((a) => a.id === selectedChat.accountId) || null
-    : null;
-  const rawRateLimitUntil = selectedChatAccount?.rateLimitUntil || null;
-  const activeRateLimitUntil =
-    rawRateLimitUntil && new Date(rawRateLimitUntil).getTime() > Date.now()
-      ? rawRateLimitUntil
-      : null;
-
-  useEffect(() => {
-    if (!activeRateLimitUntil) return;
-    const ms = new Date(activeRateLimitUntil).getTime() - Date.now() + 250;
-    if (ms <= 0) return;
-    const id = setTimeout(() => setRateLimitTick((t) => t + 1), ms);
-    return () => clearTimeout(id);
-  }, [activeRateLimitUntil, rateLimitTick]);
-
-  // STOMP event handlers
-  const handleStompAccountStatus = useCallback((evt) => {
-    const epoch = sessionEpochRef.current;
-    if (evt?.accountId) {
-      setAccounts((prev) =>
-        prev.map((acc) =>
-          acc.id === evt.accountId
-            ? {
-                ...acc,
-                status: evt.status ?? acc.status,
-                presenceMode: evt.presenceMode ?? acc.presenceMode,
-                selfPresence: evt.selfPresence ?? acc.selfPresence,
-                rateLimitUntil: evt.rateLimitUntil !== undefined ? evt.rateLimitUntil : acc.rateLimitUntil,
-                rateLimitReason: evt.rateLimitReason !== undefined ? evt.rateLimitReason : acc.rateLimitReason,
-              }
-            : acc
-        )
-      );
-      return;
-    }
-    api.listAccounts().then((list) => {
-      if (epoch === sessionEpochRef.current) setAccounts(list);
-    }).catch(() => {});
-  }, [sessionEpochRef]);
-
   const handleStompPresence = useCallback((evt) => {
     if (!evt?.chatId) return;
     setAllChats((prev) =>
@@ -293,34 +315,26 @@ export function useChats({ auth, sessionEpochRef, syncedTokenRef, onUnauthorized
 
   const handleStompMessage = useCallback((incoming) => {
     const epoch = sessionEpochRef.current;
-    const rawPreview = incoming.deletedAt
-      ? 'Сообщение удалено'
-      : (incoming.body || incoming.subject || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-    const previewText = rawPreview || (incoming.attachments?.length ? 'Вложение' : '');
-    const formattedPreview = previewText
-      ? `${incoming.direction === 'OUTGOING' && !incoming.deletedAt ? 'Вы: ' : ''}${previewText.length > 90 ? `${previewText.slice(0, 89)}…` : previewText}`
-      : null;
+    const formattedPreview = formatMessagePreview(incoming);
 
     if (incoming.chatId) {
       setAllChats((prev) =>
-        prev.map((c) =>
-          c.id === incoming.chatId
-            ? {
-                ...c,
-                lastMessageAt: incoming.sentAt || c.lastMessageAt,
-                lastMessagePreview: formattedPreview || c.lastMessagePreview,
-              }
-            : c
+        sortChatsByLastMessage(
+          prev.map((c) =>
+            c.id === incoming.chatId
+              ? {
+                  ...c,
+                  lastMessageAt: incoming.sentAt || c.lastMessageAt,
+                  lastMessagePreview: formattedPreview || c.lastMessagePreview,
+                }
+              : c
+          )
         )
       );
     }
 
     if (incoming.chatId === selectedChatIdRef.current) {
-      setMessages((prev) =>
-        prev.some((m) => m.id === incoming.id)
-          ? prev.map((m) => (m.id === incoming.id ? incoming : m))
-          : [...prev, incoming]
-      );
+      setMessages((prev) => upsertMessage(prev, incoming));
     } else if (incoming.chatId && incoming.direction !== 'OUTGOING' && !incoming.deletedAt) {
       setUnreadChatIds((prev) => {
         if (prev.has(incoming.chatId)) return prev;
@@ -345,23 +359,19 @@ export function useChats({ auth, sessionEpochRef, syncedTokenRef, onUnauthorized
     if (!selectedChat || isLoadingMore) return;
     const targetChatId = selectedChat.id;
     const targetFullySynced = Boolean(selectedChat.historyFullySynced);
-    const acc = accounts.find((a) => a.id === selectedChat.accountId);
+    const acc = accountsRef.current.find((a) => a.id === selectedChat.accountId);
     if (acc?.rateLimitUntil && new Date(acc.rateLimitUntil) > new Date()) {
       return;
     }
     setIsLoadingMore(true);
     try {
-      const oldest = messages[0];
+      const oldest = messagesRef.current[0];
       if (oldest?.sentAt) {
         const olderLocal = await api.getMessages(targetChatId, 50, oldest.sentAt);
         if (selectedChatIdRef.current !== targetChatId) return;
         if (olderLocal.length > 0) {
           const reversed = [...olderLocal].reverse();
-          setMessages((prev) => {
-            const existingIds = new Set(prev.map((m) => m.id));
-            const uniqueOlder = reversed.filter((m) => !existingIds.has(m.id));
-            return [...uniqueOlder, ...prev];
-          });
+          setMessages((prev) => prependUniqueMessages(prev, reversed));
           setHasMoreMessages(olderLocal.length === 50 || !targetFullySynced);
           return;
         }
@@ -375,13 +385,7 @@ export function useChats({ auth, sessionEpochRef, syncedTokenRef, onUnauthorized
       const res = await api.loadChatHistory(targetChatId, 50);
       if (selectedChatIdRef.current !== targetChatId) return;
       if (res.status === 'RATE_LIMITED') {
-        setAccounts((prev) =>
-          prev.map((a) =>
-            a.id === selectedChat.accountId
-              ? { ...a, rateLimitUntil: res.rateLimitUntil }
-              : a
-          )
-        );
+        setAccountRateLimit(selectedChat.accountId, res.rateLimitUntil);
         return;
       }
       if (res.status === 'ALREADY_SYNCED') {
@@ -397,11 +401,7 @@ export function useChats({ auth, sessionEpochRef, syncedTokenRef, onUnauthorized
 
       if (res.messages?.length > 0) {
         const sortedOlder = [...res.messages].sort((a, b) => new Date(a.sentAt) - new Date(b.sentAt));
-        setMessages((prev) => {
-          const existingIds = new Set(prev.map((m) => m.id));
-          const uniqueOlder = sortedOlder.filter((m) => !existingIds.has(m.id));
-          return [...uniqueOlder, ...prev];
-        });
+        setMessages((prev) => prependUniqueMessages(prev, sortedOlder));
       }
 
       if (res.loadedCount === 0 && res.hasMore) {
@@ -424,22 +424,7 @@ export function useChats({ auth, sessionEpochRef, syncedTokenRef, onUnauthorized
         setIsLoadingMore(false);
       }
     }
-  }, [selectedChat, isLoadingMore, accounts, messages, handleApiError]);
-
-  const handleSearch = useCallback(async (e) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) {
-      setSearchResults(null);
-      return;
-    }
-    setError('');
-    try {
-      const res = await api.searchMessages(searchQuery.trim());
-      setSearchResults(res);
-    } catch (err) {
-      handleApiError(err);
-    }
-  }, [searchQuery, handleApiError]);
+  }, [selectedChat, isLoadingMore, handleApiError, setAccountRateLimit]);
 
   const sendMessageWithAttachments = useCallback(async ({ chatId, body, subject, replyToMessageId, files }) => {
     const sent = await api.sendMessage(chatId, {
@@ -466,11 +451,7 @@ export function useChats({ auth, sessionEpochRef, syncedTokenRef, onUnauthorized
       ? { ...sent, attachments: [...(sent.attachments || []), ...uploaded] }
       : sent;
 
-    setMessages((prev) =>
-      prev.some((m) => m.id === enriched.id)
-        ? prev.map((m) => (m.id === enriched.id ? enriched : m))
-        : [...prev, enriched]
-    );
+    setMessages((prev) => upsertMessage(prev, enriched));
 
     return uploadErrMessage;
   }, []);
@@ -494,19 +475,6 @@ export function useChats({ auth, sessionEpochRef, syncedTokenRef, onUnauthorized
     } catch (err) {
       setError(err.message || 'Не удалось удалить сообщение');
       throw err;
-    }
-  }, []);
-
-  const handleChangeAccountPresence = useCallback(async (accountId, presenceMode, status = null) => {
-    try {
-      const updated = await api.updateAccountPresence(accountId, presenceMode, status);
-      if (updated) {
-        setAccounts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
-      }
-    } catch (err) {
-      if (err?.status === 401) {
-        onUnauthorizedRef.current?.();
-      }
     }
   }, []);
 
